@@ -181,7 +181,6 @@ export default function ServiceLimitsPage() {
           setDatabase(data.database);
           setFetchedAt(data.fetchedAt);
           setUsageError('');
-
           hasLoadedUsage.current = true;
         }
       } catch {
@@ -337,19 +336,14 @@ export default function ServiceLimitsPage() {
                   </p>
                 </div>
 
-                <p className="text-small text-muted">
-                  / 500 MB
-                </p>
+                <p className="text-small text-muted">/ 500 MB</p>
               </div>
 
               <div
                 className="mt-4 h-2 overflow-hidden rounded-full bg-subtle"
                 role="progressbar"
                 aria-label="데이터베이스 용량 사용률"
-                aria-valuenow={Math.min(
-                  100,
-                  databaseUsagePercent,
-                )}
+                aria-valuenow={Math.min(100, databaseUsagePercent)}
                 aria-valuemin={0}
                 aria-valuemax={100}
               >
@@ -376,18 +370,14 @@ export default function ServiceLimitsPage() {
 
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded border border-line-soft bg-canvas p-3">
-                <p className="text-meta text-muted">
-                  데이터베이스 크기
-                </p>
+                <p className="text-meta text-muted">데이터베이스 크기</p>
                 <p className="mt-1 font-bold tabular-nums text-ink">
                   {formatBytes(database.sizeBytes)}
                 </p>
               </div>
 
               <div className="rounded border border-line-soft bg-canvas p-3">
-                <p className="text-meta text-muted">
-                  남은 용량
-                </p>
+                <p className="text-meta text-muted">남은 용량</p>
                 <p className="mt-1 font-bold tabular-nums text-ink">
                   {formatBytes(databaseRemaining)}
                 </p>
@@ -396,9 +386,7 @@ export default function ServiceLimitsPage() {
 
             <div className="space-y-3">
               <div>
-                <h3 className="font-bold text-ink">
-                  테이블별 사용량
-                </h3>
+                <h3 className="font-bold text-ink">테이블별 사용량</h3>
                 <p className="mt-1 text-small text-muted">
                   저장 공간이 큰 테이블부터 표시합니다.
                 </p>
@@ -409,9 +397,7 @@ export default function ServiceLimitsPage() {
                   <table className="w-full min-w-[360px] text-left text-small">
                     <thead>
                       <tr className="border-b border-line-soft text-meta text-muted">
-                        <th className="py-2 pr-3 font-medium">
-                          테이블
-                        </th>
+                        <th className="py-2 pr-3 font-medium">테이블</th>
                         <th className="py-2 px-2 text-right font-medium">
                           행 수 (추정)
                         </th>
