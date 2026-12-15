@@ -13,6 +13,7 @@ import {
   X,
   FileArchive,
   Database,
+  Gauge,
 } from 'lucide-react';
 
 const NAV_GROUPS = [
@@ -44,6 +45,7 @@ const NAV_GROUPS = [
       { id: 'ai_tools', label: 'AI_TOOLS', icon: Cpu },
       { id: 'trash', label: 'TRASH', icon: Trash2 },
       { id: 'backup', label: 'BACKUP', icon: Database },
+      { id: 'service_limits', label: 'FREE LIMITS', icon: Gauge },
     ],
   },
 ];
