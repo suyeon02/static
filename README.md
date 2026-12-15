@@ -30,6 +30,15 @@ Push delivery also requires the Supabase database/function setup described in
 [`supabase/PUSH_SETUP.md`](supabase/PUSH_SETUP.md), an HTTPS browser, and the
 user to enable notifications in the app.
 
+## Service usage dashboard
+
+The FREE LIMITS page shows published free-tier limits and, after setup, recent
+site visits and Supabase API request counts. Configure its database and
+server-side access as described in
+[`supabase/SERVICE_USAGE_SETUP.md`](supabase/SERVICE_USAGE_SETUP.md). GitHub
+Pages bandwidth and Open-Meteo account usage are not available through public
+usage APIs.
+
 ## Quick memo synchronization
 
 Before deploying an app update that synchronizes the dashboard memo draft and

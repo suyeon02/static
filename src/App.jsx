@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Sidebar from './components/layout/Sidebar';
 import Header from './components/layout/Header';
 import CalendarWidget from './components/widgets/CalendarWidget';
@@ -14,6 +14,7 @@ import BookmarksPage from './components/pages/BookmarksPage';
 import FavoritesPage from './components/pages/FavoritesPage';
 import FilesPage from './components/pages/FilesPage';
 import BackupPage from './components/pages/BackupPage';
+import ServiceLimitsPage from './components/pages/ServiceLimitsPage';
 import TrashPage from './components/pages/TrashPage';
 import PageHeader from './components/common/PageHeader';
 import ErrorAlert from './components/common/ErrorAlert';
@@ -27,6 +28,9 @@ import useUnifiedSearch from './hooks/useUnifiedSearch';
 import useTrash from './hooks/useTrash';
 import useQuickMemos from './hooks/useQuickMemos';
 import useHashPage from './hooks/useHashPage';
+import { supabase } from './lib/supabase';
+
+const SITE_VISIT_SESSION_KEY = 'static-site-visit-recorded';
 
 const PAGE_META = {
   dashboard: {
@@ -77,6 +81,10 @@ const PAGE_META = {
     title: 'BACKUP',
     description: '전체 데이터를 ZIP으로 백업하고 복원하세요.',
   },
+  service_limits: {
+    title: 'FREE_LIMITS',
+    description: '현재 사이트에서 사용하는 서비스의 무료 한도를 확인하세요.',
+  },
 };
 
 const getTodayStr = () => {
@@ -94,6 +102,35 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState(getTodayStr());
 
   const { user, isLoading } = useAuth();
+
+  useEffect(() => {
+    let alreadyRecorded = false;
+    try {
+      alreadyRecorded =
+        window.sessionStorage.getItem(SITE_VISIT_SESSION_KEY) === 'true';
+      if (!alreadyRecorded) {
+        window.sessionStorage.setItem(SITE_VISIT_SESSION_KEY, 'true');
+      }
+    } catch (error) {
+      console.error('Could not check the site visit session marker.', error);
+    }
+
+    if (alreadyRecorded) return;
+
+    supabase.functions
+      .invoke('track-site-visit')
+      .then(({ error }) => {
+        if (error) throw error;
+      })
+      .catch((error) => {
+        try {
+          window.sessionStorage.removeItem(SITE_VISIT_SESSION_KEY);
+        } catch (storageError) {
+          console.error('Could not clear the site visit session marker.', storageError);
+        }
+        console.error('Could not record this site visit.', error);
+      });
+  }, []);
 
   const {
     memoText,
@@ -499,6 +536,8 @@ export default function App() {
               }}
             />
           )}
+
+          {activeMenu === 'service_limits' && <ServiceLimitsPage />}
 
           {activeMenu === 'ai_tools' && (
             <AiToolsWidget compact={false} />
