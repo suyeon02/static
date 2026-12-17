@@ -2,14 +2,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  Cloud,
   Database,
   ExternalLink,
-  Gauge,
-  Globe2,
   LoaderCircle,
   RefreshCw,
-  Server,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
@@ -22,7 +18,20 @@ const EMPTY_USAGE = {
 };
 
 const USAGE_FIELDS = Object.keys(EMPTY_USAGE);
+
+// Supabase 무료 플랜 데이터베이스 용량 비교 기준
 const DATABASE_LIMIT_BYTES = 500 * 1024 * 1024;
+
+const CHART_COLORS = [
+  '#E6A23C',
+  '#65A9D8',
+  '#79B99A',
+  '#A18BD0',
+  '#E58FA7',
+  '#7F9DAF',
+  '#C5A66D',
+  '#8FA6C8',
+];
 
 function isUsageReport(value) {
   if (
@@ -39,12 +48,15 @@ function isUsageReport(value) {
     value.visits &&
     typeof value.visits.total === 'number' &&
     Number.isSafeInteger(value.visits.total) &&
+    value.visits.total >= 0 &&
     typeof value.visits.today === 'number' &&
     Number.isSafeInteger(value.visits.today) &&
+    value.visits.today >= 0 &&
     USAGE_FIELDS.every((key) => {
       return (
         typeof value.usage[key] === 'number' &&
-        Number.isFinite(value.usage[key])
+        Number.isFinite(value.usage[key]) &&
+        value.usage[key] >= 0
       );
     });
 
@@ -91,53 +103,240 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-const SERVICES = [
-  {
-    name: 'GitHub Pages',
-    description: '사이트 정적 파일 배포 및 호스팅',
-    icon: Globe2,
-    limits: [
-      { label: '게시 사이트 크기', value: '최대 1 GB' },
-      { label: '월간 대역폭', value: '100 GB (soft limit)' },
-    ],
-    note: '현재 GitHub Actions로 배포하므로 시간당 10회 빌드 제한은 적용되지 않습니다. Pages 대역폭 사용량은 공개 API로 조회할 수 없습니다.',
-    source:
-      'https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits',
-    sourceLabel: 'GitHub Pages 제한',
-  },
-  {
-    name: 'Supabase',
-    description: '로그인, 데이터베이스, 파일 저장 및 푸시 알림',
-    icon: Server,
-    limits: [
-      { label: '월간 활성 사용자', value: '50,000명' },
-      { label: '데이터베이스', value: '500 MB' },
-      { label: '파일 저장 공간', value: '1 GB' },
-      { label: '월간 데이터 전송', value: '5 GB + 캐시 5 GB' },
-      { label: 'Edge Function 실행', value: '월 500,000회' },
-      { label: '활성 프로젝트', value: '최대 2개' },
-    ],
-    note: '무료 프로젝트는 7일간 활동이 적으면 일시 중지될 수 있습니다. API 요청 수는 무제한입니다.',
-    source: 'https://supabase.com/pricing',
-    sourceLabel: 'Supabase 요금제',
-    secondarySource:
-      'https://supabase.com/docs/guides/functions/pricing',
-    secondarySourceLabel: 'Edge Functions 한도',
-  },
-  {
-    name: 'Open-Meteo',
-    description: '대시보드 날씨 정보 API',
-    icon: Cloud,
-    limits: [
-      { label: '일일 요청', value: '10,000회 미만' },
-      { label: '시간당 요청', value: '5,000회' },
-      { label: '분당 요청', value: '600회' },
-    ],
-    note: '무료 API는 비상업적 이용만 가능합니다. 계정별 사용량 조회 API는 제공되지 않습니다.',
-    source: 'https://open-meteo.com/en/terms',
-    sourceLabel: 'Open-Meteo 이용 약관',
-  },
-];
+// 테이블별 저장 공간 원형 차트
+function TableDonutChart({ tables }) {
+  const [selectedTable, setSelectedTable] = useState(null);
+  const [hoveredTable, setHoveredTable] = useState(null);
+
+  const totalBytes = tables.reduce(
+    (sum, table) => sum + table.sizeBytes,
+    0,
+  );
+
+  const radius = 78;
+  const strokeWidth = 24;
+  const circumference = 2 * Math.PI * radius;
+
+  let accumulatedPercentage = 0;
+
+  const chartData = tables.map((table, index) => {
+    const percentage =
+      totalBytes > 0
+        ? (table.sizeBytes / totalBytes) * 100
+        : 0;
+
+    const item = {
+      ...table,
+      percentage,
+      color: CHART_COLORS[index % CHART_COLORS.length],
+      offset: accumulatedPercentage,
+    };
+
+    accumulatedPercentage += percentage;
+
+    return item;
+  });
+
+  const activeTable =
+    chartData.find(
+      (table) =>
+        table.tableName === (hoveredTable ?? selectedTable),
+    ) ?? null;
+
+  const handleSelect = (tableName) => {
+    setSelectedTable((current) =>
+      current === tableName ? null : tableName,
+    );
+    setHoveredTable(null);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 items-center gap-5 lg:grid-cols-2">
+        {/* 원형 차트 */}
+        <div className="flex justify-center">
+          <div
+            className="relative size-64 sm:size-72"
+            onMouseLeave={() => setHoveredTable(null)}
+          >
+            <svg
+              viewBox="0 0 200 200"
+              className="size-full -rotate-90 overflow-visible"
+              role="img"
+              aria-label="테이블별 저장 공간 비중"
+            >
+              <circle
+                cx="100"
+                cy="100"
+                r={radius}
+                fill="none"
+                stroke="var(--color-subtle, #f1f1f1)"
+                strokeWidth={strokeWidth}
+              />
+
+              {totalBytes > 0 &&
+                chartData.map((table) => {
+                  const isActive =
+                    activeTable?.tableName === table.tableName;
+
+                  const isDimmed =
+                    activeTable &&
+                    activeTable.tableName !== table.tableName;
+
+                  const dashLength =
+                    (table.percentage / 100) * circumference;
+
+                  return (
+                    <circle
+                      key={table.tableName}
+                      cx="100"
+                      cy="100"
+                      r={radius}
+                      fill="none"
+                      stroke={table.color}
+                      strokeWidth={
+                        isActive ? strokeWidth + 7 : strokeWidth
+                      }
+                      strokeDasharray={`${dashLength} ${circumference - dashLength}`}
+                      strokeDashoffset={
+                        -(table.offset / 100) * circumference
+                      }
+                      strokeLinecap="butt"
+                      opacity={isDimmed ? 0.3 : 1}
+                      className="cursor-pointer transition-all duration-300"
+                      onMouseEnter={() =>
+                        setHoveredTable(table.tableName)
+                      }
+                      onClick={() =>
+                        handleSelect(table.tableName)
+                      }
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`${table.tableName}, ${formatBytes(table.sizeBytes)}, ${table.percentage.toFixed(1)}%`}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === 'Enter' ||
+                          event.key === ' '
+                        ) {
+                          event.preventDefault();
+                          handleSelect(table.tableName);
+                        }
+                      }}
+                    >
+                      <title>
+                        {table.tableName}: {formatBytes(table.sizeBytes)} (
+                        {table.percentage.toFixed(1)}%)
+                      </title>
+                    </circle>
+                  );
+                })}
+            </svg>
+
+            {/* 중앙 정보 */}
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-7 text-center">
+              {activeTable ? (
+                <>
+                  <span className="max-w-full truncate text-meta text-muted">
+                    {activeTable.tableName}
+                  </span>
+                  <strong className="mt-1 text-2xl font-bold tabular-nums text-ink">
+                    {activeTable.percentage.toFixed(1)}%
+                  </strong>
+                  <span className="mt-1 text-small font-medium tabular-nums text-muted">
+                    {formatBytes(activeTable.sizeBytes)}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-meta text-muted">
+                    테이블 저장 공간 합계
+                  </span>
+                  <strong className="mt-1 text-2xl font-bold tabular-nums text-ink">
+                    {formatBytes(totalBytes)}
+                  </strong>
+                  <span className="mt-1 text-meta text-muted">
+                    {tables.length}개 테이블
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 테이블별 목록 */}
+        <div className="min-w-0 space-y-1.5">
+          {chartData.map((table) => {
+            const isActive =
+              activeTable?.tableName === table.tableName;
+
+            const isDimmed =
+              activeTable &&
+              activeTable.tableName !== table.tableName;
+
+            return (
+              <button
+                key={table.tableName}
+                type="button"
+                onClick={() => handleSelect(table.tableName)}
+                onMouseEnter={() =>
+                  setHoveredTable(table.tableName)
+                }
+                onMouseLeave={() => setHoveredTable(null)}
+                className={`w-full rounded-md px-2.5 py-2 text-left transition-all duration-200 ${
+                  isActive
+                    ? 'bg-subtle'
+                    : 'hover:bg-subtle'
+                } ${isDimmed ? 'opacity-40' : 'opacity-100'}`}
+                aria-pressed={
+                  selectedTable === table.tableName
+                }
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="size-2.5 shrink-0 rounded-full"
+                      style={{
+                        backgroundColor: table.color,
+                      }}
+                    />
+                    <span className="truncate text-small font-medium text-ink">
+                      {table.tableName}
+                    </span>
+                  </div>
+
+                  <span className="shrink-0 text-small font-semibold tabular-nums text-ink">
+                    {table.percentage.toFixed(1)}%
+                  </span>
+                </div>
+
+                <div className="mt-1.5 flex items-center gap-2 pl-[18px]">
+                  <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-subtle">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${table.percentage}%`,
+                        backgroundColor: table.color,
+                      }}
+                    />
+                  </div>
+
+                  <span className="shrink-0 text-meta tabular-nums text-muted">
+                    {formatBytes(table.sizeBytes)}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <p className="text-center text-meta text-muted">
+        차트나 항목을 선택하면 상세 정보를 확인할 수 있습니다.
+        다시 선택하면 전체 보기로 돌아갑니다.
+      </p>
+    </div>
+  );
+}
 
 export default function ServiceLimitsPage() {
   const [usage, setUsage] = useState(null);
@@ -212,48 +411,110 @@ export default function ServiceLimitsPage() {
     };
   }, [refreshKey]);
 
-  const databaseUsagePercent = database
-    ? (database.sizeBytes / DATABASE_LIMIT_BYTES) * 100
-    : 0;
-
-  const databaseRemaining = database
-    ? Math.max(0, DATABASE_LIMIT_BYTES - database.sizeBytes)
-    : 0;
-
   const sortedTables = database
-    ? [...database.tables].sort((a, b) => b.sizeBytes - a.sizeBytes)
+    ? [...database.tables].sort(
+        (a, b) => b.sizeBytes - a.sizeBytes,
+      )
     : [];
+
+  const handleRefresh = () => {
+    setRefreshKey((key) => key + 1);
+  };
+
+  // 데이터베이스 사용량 계산
+  const databaseUsedBytes = database?.sizeBytes ?? 0;
+
+  const databaseRemainingBytes = Math.max(
+    0,
+    DATABASE_LIMIT_BYTES - databaseUsedBytes,
+  );
+
+  const databaseOverageBytes = Math.max(
+    0,
+    databaseUsedBytes - DATABASE_LIMIT_BYTES,
+  );
+
+  // 실제 사용률과 진행 바 표시 비율 분리
+  const databaseUsagePercentage =
+    (databaseUsedBytes / DATABASE_LIMIT_BYTES) * 100;
+
+  const databaseProgressPercentage = Math.min(
+    100,
+    databaseUsagePercentage,
+  );
+
+  const isDatabaseLimitExceeded =
+    databaseUsedBytes > DATABASE_LIMIT_BYTES;
+
+  const formattedFetchedAt = fetchedAt
+    ? new Intl.DateTimeFormat('ko-KR', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(new Date(fetchedAt))
+    : '';
 
   return (
     <div className="space-y-4 pb-6">
-      <div className="rounded border border-line-soft bg-subtle p-4 text-small leading-relaxed text-muted">
-        <div className="flex items-center gap-2 font-bold text-ink">
-          <Gauge size={16} aria-hidden="true" />
-          무료 플랜 기준 참고 한도
+      {/* 페이지 헤더 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-bold text-ink">서비스 사용량</h2>
+          <p className="mt-1 text-small text-muted">
+            STATIC 서비스의 실제 사용 현황
+          </p>
+
+          {formattedFetchedAt && (
+            <p className="mt-1 text-meta text-muted">
+              마지막 갱신: {formattedFetchedAt}
+            </p>
+          )}
         </div>
 
-        <p className="mt-1">
-          Supabase API 요청은 최근 24시간 사용량을 자동으로 갱신합니다.
-          데이터베이스 사용량은 PostgreSQL에서 직접 조회합니다.
-          GitHub Pages 대역폭과 Open-Meteo 요청량은 공개 사용량 API가 없어
-          실시간 조회할 수 없으며, 무료 한도만 표시합니다.
-        </p>
-
-        <p className="mt-2 text-meta">
-          사용량은 약 15분 단위로 집계되며 화면은 5분마다 갱신됩니다.
-          데이터베이스 한도는 500 MB 기준입니다.
-        </p>
+        <button
+          type="button"
+          onClick={handleRefresh}
+          disabled={isLoading || isRefreshing}
+          className="ui-btn ui-btn-secondary h-8"
+          aria-label="전체 사용량 새로고침"
+        >
+          {isRefreshing ? (
+            <LoaderCircle size={14} className="animate-spin" />
+          ) : (
+            <RefreshCw size={14} />
+          )}
+          새로고침
+        </button>
       </div>
 
-      {/* 사이트 접속 횟수 */}
+      {/* 오류 안내 */}
+      {usageError && (
+        <p
+          role="alert"
+          className="rounded border border-amber-300 bg-amber-50 p-3 text-small text-amber-900"
+        >
+          {usageError}{' '}
+          <a
+            href="https://github.com/suyeon02/static/blob/main/supabase/SERVICE_USAGE_SETUP.md"
+            target="_blank"
+            rel="noreferrer"
+            className="font-bold underline underline-offset-2"
+          >
+            설정 안내
+          </a>
+        </p>
+      )}
+
+      {/* 1. 사이트 접속 횟수 */}
       <section className="ui-card space-y-4 p-5">
-        <div className="flex items-start gap-3">
+        <div className="flex items-center gap-3">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-subtle text-muted">
             <Activity size={18} aria-hidden="true" />
           </div>
 
           <div>
-            <h2 className="font-bold text-ink">사이트 접속 횟수</h2>
+            <h2 className="font-bold text-ink">
+              사이트 접속 횟수
+            </h2>
             <p className="mt-1 text-small text-muted">
               브라우저 탭을 새로 열면 1회로 집계합니다.
               IP 주소나 계정 정보는 저장하지 않습니다.
@@ -262,22 +523,29 @@ export default function ServiceLimitsPage() {
         </div>
 
         {visits && (
-          <dl className="grid grid-cols-2 gap-2">
-            {[
-              ['전체 접속', visits.total],
-              ['오늘 접속 (한국 시간)', visits.today],
-            ].map(([label, count]) => (
-              <div
-                key={label}
-                className="rounded border border-line-soft bg-canvas p-3"
-              >
-                <dt className="text-meta text-muted">{label}</dt>
-                <dd className="mt-1 font-bold tabular-nums text-ink">
-                  {formatNumber(count)}
-                </dd>
-              </div>
-            ))}
-          </dl>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-lg border border-line-soft bg-canvas p-4">
+              <p className="text-meta text-muted">전체 접속</p>
+              <p className="mt-2 text-2xl font-bold tabular-nums text-ink">
+                {formatNumber(visits.total)}
+              </p>
+              <p className="mt-2 text-meta text-muted">
+                누적 방문
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-line-soft bg-canvas p-4">
+              <p className="text-meta text-muted">
+                오늘 접속
+              </p>
+              <p className="mt-2 text-2xl font-bold tabular-nums text-ink">
+                {formatNumber(visits.today)}
+              </p>
+              <p className="mt-2 text-meta text-muted">
+                한국 시간 기준
+              </p>
+            </div>
+          </div>
         )}
 
         {!visits && isLoading && (
@@ -286,161 +554,229 @@ export default function ServiceLimitsPage() {
             접속 횟수 불러오는 중...
           </p>
         )}
+
+        {!visits && !isLoading && usageError && (
+          <p className="text-small text-muted">
+            접속 횟수를 표시할 수 없습니다.
+          </p>
+        )}
       </section>
 
-      {/* 데이터베이스 사용량 */}
+      {/* 2. Supabase API 요청 */}
       <section className="ui-card space-y-4 p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-subtle text-muted">
-              <Database size={18} aria-hidden="true" />
-            </div>
-
-            <div>
-              <h2 className="font-bold text-ink">
-                SUPABASE DATABASE 사용량
-              </h2>
-              <p className="mt-1 text-small text-muted">
-                전체 데이터베이스 및 테이블별 저장 공간
-              </p>
-            </div>
+        <div className="flex items-center gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-subtle text-muted">
+            <Activity size={18} aria-hidden="true" />
           </div>
 
-          <button
-            type="button"
-            onClick={() => setRefreshKey((key) => key + 1)}
-            disabled={isLoading || isRefreshing}
-            className="ui-btn ui-btn-secondary h-8"
-            aria-label="데이터베이스 사용량 새로고침"
-          >
-            {isRefreshing ? (
-              <LoaderCircle size={14} className="animate-spin" />
-            ) : (
-              <RefreshCw size={14} />
-            )}
-            새로고침
-          </button>
+          <div>
+            <h2 className="font-bold text-ink">
+              SUPABASE API 요청
+            </h2>
+            <p className="mt-1 text-small text-muted">
+              프로젝트 전체의 최근 24시간 요청 수
+            </p>
+          </div>
+        </div>
+
+        {usage && (
+          <>
+            {/* 전체 요청 */}
+            <div className="rounded-lg border border-line-soft bg-canvas p-4">
+              <p className="text-meta text-muted">전체 요청</p>
+              <p className="mt-1 text-2xl font-bold tabular-nums text-ink">
+                {formatNumber(usage.total)}
+              </p>
+              <p className="mt-1 text-meta text-muted">
+                최근 24시간
+              </p>
+            </div>
+
+            {/* 서비스별 요청 */}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[
+                ['Auth', usage.auth],
+                ['REST', usage.rest],
+                ['Realtime', usage.realtime],
+                ['Storage', usage.storage],
+              ].map(([label, count]) => (
+                <div
+                  key={label}
+                  className="rounded-lg border border-line-soft bg-canvas p-3"
+                >
+                  <p className="text-meta text-muted">
+                    {label}
+                  </p>
+                  <p className="mt-1 font-bold tabular-nums text-ink">
+                    {formatNumber(count)}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <p className="text-meta leading-relaxed text-muted">
+              Supabase API 요청 집계값이며 무료 플랜의 사용 한도나
+              과금 대상 사용량과는 별개입니다.
+            </p>
+          </>
+        )}
+
+        {!usage && isLoading && (
+          <p className="flex items-center gap-2 text-small text-muted">
+            <LoaderCircle size={14} className="animate-spin" />
+            사용량 불러오는 중...
+          </p>
+        )}
+
+        {!usage && !isLoading && usageError && (
+          <p className="text-small text-muted">
+            API 요청 수를 표시할 수 없습니다.
+          </p>
+        )}
+
+        <a
+          href="https://api.supabase.com/#get-/v1/projects/-ref-/analytics/endpoints/usage.api-counts"
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 text-small font-bold text-ink underline underline-offset-2"
+        >
+          Supabase 사용량 API 설명
+          <ExternalLink size={12} aria-hidden="true" />
+        </a>
+      </section>
+
+      {/* 3. 데이터베이스 사용량 */}
+      <section className="ui-card space-y-5 p-5">
+        <div className="flex items-center gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-subtle text-muted">
+            <Database size={18} aria-hidden="true" />
+          </div>
+
+          <div>
+            <h2 className="font-bold text-ink">
+              SUPABASE DATABASE
+            </h2>
+            <p className="mt-1 text-small text-muted">
+              데이터베이스 저장 공간 사용 현황
+            </p>
+          </div>
         </div>
 
         {database && (
           <>
-            <div className="rounded border border-line-soft bg-canvas p-4">
-              <div className="flex flex-wrap items-end justify-between gap-2">
+            {/* 전체 데이터베이스 사용량 */}
+            <div className="space-y-4 rounded-lg border border-line-soft bg-canvas p-4">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <p className="text-meta text-muted">
-                    전체 데이터베이스 크기
+                    현재 데이터베이스 사용량
                   </p>
-
                   <p className="mt-1 text-2xl font-bold tabular-nums text-ink">
-                    {formatBytes(database.sizeBytes)}
+                    {formatBytes(databaseUsedBytes)}
                   </p>
                 </div>
 
-                <p className="text-small text-muted">/ 500 MB</p>
+                <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-subtle text-muted">
+                  <Database size={22} aria-hidden="true" />
+                </div>
               </div>
 
-              <div
-                className="mt-4 h-2 overflow-hidden rounded-full bg-subtle"
-                role="progressbar"
-                aria-label="데이터베이스 용량 사용률"
-                aria-valuenow={Math.min(100, databaseUsagePercent)}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
+              {/* 사용량 진행 바 */}
+              <div className="space-y-2">
                 <div
-                  className="h-full rounded-full bg-amber-500 transition-all"
-                  style={{
-                    width: `${Math.min(100, databaseUsagePercent)}%`,
-                  }}
-                />
+                  className="h-3 overflow-hidden rounded-full bg-subtle"
+                  role="progressbar"
+                  aria-label="데이터베이스 저장 공간 사용률"
+                  aria-valuenow={Math.round(databaseProgressPercentage)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuetext={`${databaseUsagePercentage.toFixed(1)}% 사용`}
+                >
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      isDatabaseLimitExceeded
+                        ? 'bg-red-500'
+                        : 'bg-amber-500'
+                    }`}
+                    style={{
+                      width: `${databaseProgressPercentage}%`,
+                    }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-meta text-muted">
+                    기준 용량 대비 사용률
+                  </span>
+                  <span
+                    className={`text-small font-bold tabular-nums ${
+                      isDatabaseLimitExceeded
+                        ? 'text-red-600'
+                        : 'text-ink'
+                    }`}
+                  >
+                    {databaseUsagePercentage.toFixed(1)}%
+                  </span>
+                </div>
               </div>
 
-              <div className="mt-2 flex justify-between gap-2 text-meta text-muted">
-                <span>
-                  사용률 {databaseUsagePercent.toFixed(2)}%
-                </span>
+              {/* 기준 용량 및 사용 가능 용량 */}
+              <div className="grid grid-cols-2 gap-3 border-t border-line-soft pt-4">
+                <div>
+                  <p className="text-meta text-muted">
+                    비교 기준 용량
+                  </p>
+                  <p className="mt-1 text-base font-bold tabular-nums text-ink">
+                    500 MB
+                  </p>
+                </div>
 
-                <span>
-                  {databaseUsagePercent > 100
-                    ? '한도 초과'
-                    : `남은 용량 ${formatBytes(databaseRemaining)}`}
-                </span>
+                <div>
+                  <p className="text-meta text-muted">
+                    남은 용량
+                  </p>
+                  <p className="mt-1 text-base font-bold tabular-nums text-ink">
+                    {formatBytes(databaseRemainingBytes)}
+                  </p>
+                </div>
               </div>
+
+              {isDatabaseLimitExceeded ? (
+                <p className="text-meta font-medium text-red-600">
+                  500MB 기준 초과: {formatBytes(databaseOverageBytes)}
+                </p>
+              ) : (
+                <p className="text-meta text-muted">
+                  Supabase 무료 플랜의 데이터베이스 용량 기준으로
+                  비교한 값입니다.
+                </p>
+              )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded border border-line-soft bg-canvas p-3">
-                <p className="text-meta text-muted">데이터베이스 크기</p>
-                <p className="mt-1 font-bold tabular-nums text-ink">
-                  {formatBytes(database.sizeBytes)}
-                </p>
-              </div>
-
-              <div className="rounded border border-line-soft bg-canvas p-3">
-                <p className="text-meta text-muted">남은 용량</p>
-                <p className="mt-1 font-bold tabular-nums text-ink">
-                  {formatBytes(databaseRemaining)}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3">
+            {/* 테이블별 저장 공간 원형 차트 */}
+            <div className="space-y-4">
               <div>
-                <h3 className="font-bold text-ink">테이블별 사용량</h3>
+                <h3 className="font-bold text-ink">
+                  테이블별 저장 공간 비교
+                </h3>
                 <p className="mt-1 text-small text-muted">
-                  저장 공간이 큰 테이블부터 표시합니다.
+                  전체 테이블 저장 공간 합계에서 각 테이블이 차지하는 비중입니다.
                 </p>
               </div>
 
               {sortedTables.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[360px] text-left text-small">
-                    <thead>
-                      <tr className="border-b border-line-soft text-meta text-muted">
-                        <th className="py-2 pr-3 font-medium">테이블</th>
-                        <th className="py-2 px-2 text-right font-medium">
-                          행 수 (추정)
-                        </th>
-                        <th className="py-2 pl-2 text-right font-medium">
-                          크기
-                        </th>
-                      </tr>
-                    </thead>
-
-                    <tbody>
-                      {sortedTables.map((table) => (
-                        <tr
-                          key={table.tableName}
-                          className="border-b border-line-soft last:border-0"
-                        >
-                          <td className="py-3 pr-3 font-medium text-ink">
-                            {table.tableName}
-                          </td>
-
-                          <td className="px-2 py-3 text-right tabular-nums text-muted">
-                            {formatNumber(table.rowCountEstimate)}
-                          </td>
-
-                          <td className="py-3 pl-2 text-right font-bold tabular-nums text-ink">
-                            {formatBytes(table.sizeBytes)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <TableDonutChart tables={sortedTables} />
               ) : (
-                <p className="rounded border border-line-soft bg-subtle p-3 text-small text-muted">
+                <p className="text-small text-muted">
                   표시할 테이블이 없습니다.
                 </p>
               )}
             </div>
 
             <p className="text-meta leading-relaxed text-muted">
-              전체 데이터베이스 크기는 PostgreSQL이 보고하는 실제
-              데이터베이스 크기이며, 테이블별 크기는 인덱스와
-              TOAST 저장 공간을 포함합니다. 테이블별 행 수는
-              PostgreSQL 통계 기반 추정치입니다.
+              테이블별 크기는 인덱스와 TOAST 저장 공간을 포함합니다.
+              전체 데이터베이스 크기와 테이블 크기의 합계는
+              조회 방식이 달라 서로 다를 수 있습니다.
             </p>
           </>
         )}
@@ -458,180 +794,6 @@ export default function ServiceLimitsPage() {
           </p>
         )}
       </section>
-
-      {/* API 요청 사용량 */}
-      <section className="ui-card space-y-4 p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-subtle text-muted">
-              <Activity size={18} aria-hidden="true" />
-            </div>
-
-            <div>
-              <h2 className="font-bold text-ink">
-                SUPABASE API 요청 · 최근 24시간
-              </h2>
-              <p className="mt-1 text-small text-muted">
-                프로젝트 전체 Auth, REST, Realtime, Storage 요청 수입니다.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setRefreshKey((key) => key + 1)}
-            disabled={isLoading || isRefreshing}
-            className="ui-btn ui-btn-secondary h-8"
-            aria-label="Supabase 사용량 새로고침"
-          >
-            {isRefreshing ? (
-              <LoaderCircle size={14} className="animate-spin" />
-            ) : (
-              <RefreshCw size={14} />
-            )}
-            새로고침
-          </button>
-        </div>
-
-        {usageError && (
-          <p
-            role="alert"
-            className="rounded border border-amber-300 bg-amber-50 p-3 text-small text-amber-900"
-          >
-            {usageError}{' '}
-            <a
-              href="https://github.com/suyeon02/static/blob/main/supabase/SERVICE_USAGE_SETUP.md"
-              target="_blank"
-              rel="noreferrer"
-              className="font-bold underline underline-offset-2"
-            >
-              설정 안내
-            </a>
-          </p>
-        )}
-
-        {usage && (
-          <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-            {[
-              ['전체 요청', usage.total],
-              ['Auth', usage.auth],
-              ['REST', usage.rest],
-              ['Realtime', usage.realtime],
-              ['Storage', usage.storage],
-            ].map(([label, count]) => (
-              <div
-                key={label}
-                className="rounded border border-line-soft bg-canvas p-3"
-              >
-                <dt className="text-meta text-muted">{label}</dt>
-                <dd className="mt-1 font-bold tabular-nums text-ink">
-                  {formatNumber(count)}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        )}
-
-        {!usage && isLoading && (
-          <p className="flex items-center gap-2 text-small text-muted">
-            <LoaderCircle size={14} className="animate-spin" />
-            사용량 불러오는 중...
-          </p>
-        )}
-
-        {fetchedAt && (
-          <p className="text-meta text-muted">
-            마지막 갱신:{' '}
-            {new Intl.DateTimeFormat('ko-KR', {
-              dateStyle: 'medium',
-              timeStyle: 'short',
-            }).format(new Date(fetchedAt))}
-          </p>
-        )}
-
-        <a
-          href="https://api.supabase.com/#get-/v1/projects/-ref-/analytics/endpoints/usage.api-counts"
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1 text-small font-bold text-ink underline underline-offset-2"
-        >
-          Supabase 사용량 API 설명
-          <ExternalLink size={12} aria-hidden="true" />
-        </a>
-      </section>
-
-      {/* 서비스별 무료 한도 */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        {SERVICES.map((service) => {
-          const Icon = service.icon;
-
-          return (
-            <section
-              key={service.name}
-              className="ui-card space-y-4 p-5"
-            >
-              <div className="flex items-start gap-3">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-subtle text-muted">
-                  <Icon size={18} aria-hidden="true" />
-                </div>
-
-                <div className="min-w-0">
-                  <h2 className="font-bold text-ink">
-                    {service.name}
-                  </h2>
-                  <p className="mt-1 text-small text-muted">
-                    {service.description}
-                  </p>
-                </div>
-              </div>
-
-              <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {service.limits.map((limit) => (
-                  <div
-                    key={limit.label}
-                    className="rounded border border-line-soft bg-canvas p-3"
-                  >
-                    <dt className="text-meta text-muted">
-                      {limit.label}
-                    </dt>
-                    <dd className="mt-1 font-bold tabular-nums text-ink">
-                      {limit.value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-
-              <p className="rounded border border-line-soft bg-subtle p-3 text-small leading-relaxed text-muted">
-                {service.note}
-              </p>
-
-              <div className="flex flex-wrap gap-x-4 gap-y-2 text-small">
-                <a
-                  href={service.source}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-bold text-ink underline underline-offset-2"
-                >
-                  {service.sourceLabel}
-                  <ExternalLink size={12} aria-hidden="true" />
-                </a>
-
-                {service.secondarySource && (
-                  <a
-                    href={service.secondarySource}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-bold text-ink underline underline-offset-2"
-                  >
-                    {service.secondarySourceLabel}
-                    <ExternalLink size={12} aria-hidden="true" />
-                  </a>
-                )}
-              </div>
-            </section>
-          );
-        })}
-      </div>
     </div>
   );
 }

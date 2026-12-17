@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+
+import React, { useState } from 'react';
 import Sidebar from './components/layout/Sidebar';
 import Header from './components/layout/Header';
 import CalendarWidget from './components/widgets/CalendarWidget';
@@ -10,13 +11,14 @@ import WeatherWidget from './components/widgets/WeatherWidget';
 import NotesPage from './components/pages/NotesPage';
 import QuickMemoPage from './components/pages/QuickMemoPage';
 import ProjectsPage from './components/pages/ProjectsPage';
+import SchedulePage from './components/pages/SchedulePage';
 import BookmarksPage from './components/pages/BookmarksPage';
 import FavoritesPage from './components/pages/FavoritesPage';
 import FilesPage from './components/pages/FilesPage';
 import BackupPage from './components/pages/BackupPage';
-import ServiceLimitsPage from './components/pages/ServiceLimitsPage';
 import TrashPage from './components/pages/TrashPage';
-import PageHeader from './components/common/PageHeader';
+import AiToolsPage from './components/pages/AiToolsPage';
+import MailPage from './components/pages/MailPage';
 import ErrorAlert from './components/common/ErrorAlert';
 import AuthPage from './components/AuthPage';
 import { useAuth } from './contexts/AuthContext';
@@ -28,109 +30,31 @@ import useUnifiedSearch from './hooks/useUnifiedSearch';
 import useTrash from './hooks/useTrash';
 import useQuickMemos from './hooks/useQuickMemos';
 import useHashPage from './hooks/useHashPage';
-import { supabase } from './lib/supabase';
+import { getTodayDateKey } from './lib/dateKey';
 
-const SITE_VISIT_SESSION_KEY = 'static-site-visit-recorded';
-
-const PAGE_META = {
-  dashboard: {
-    title: 'DASHBOARD',
-    description: '오늘의 일정, 할 일, 메모를 한눈에 확인하세요.',
-  },
-  favorites: {
-    title: 'FAVORITES',
-    description: '즐겨찾기한 노트, 프로젝트, 북마크를 모아 봅니다.',
-  },
-  notes: {
-    title: 'NOTES',
-    description: '폴더와 태그로 마크다운 노트를 정리하세요.',
-  },
-  quick_memo: {
-    title: 'QUICK_MEMO',
-    description: '떠오른 생각을 빠르게 기록하세요.',
-  },
-  projects: {
-    title: 'PROJECTS',
-    description: '프로젝트 상태와 진행률을 관리하세요.',
-  },
-  schedule: {
-    title: 'SCHEDULE',
-    description: '날짜를 선택해 일정을 확인하고 추가하세요.',
-  },
-  tasks: {
-    title: 'TASKS',
-    description: '할 일과 마감일을 관리하세요.',
-  },
-  files: {
-    title: 'FILES',
-    description: '파일을 업로드하고 내려받으세요. 파일당 최대 10MB.',
-  },
-  bookmarks: {
-    title: 'BOOKMARKS',
-    description: '자주 찾는 링크를 저장하세요.',
-  },
-  ai_tools: {
-    title: 'AI_TOOLS',
-    description: '자주 쓰는 AI 도구로 바로 이동하세요.',
-  },
-  trash: {
-    title: 'TRASH',
-    description: '삭제한 항목을 복원하거나 영구 삭제하세요.',
-  },
-  backup: {
-    title: 'BACKUP',
-    description: '전체 데이터를 ZIP으로 백업하고 복원하세요.',
-  },
-  service_limits: {
-    title: 'FREE_LIMITS',
-    description: '현재 사이트에서 사용하는 서비스의 무료 한도를 확인하세요.',
-  },
-};
-
-const getTodayStr = () => {
-  const d = new Date();
-
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate(),
-  ).padStart(2, '0')}`;
-};
+const PAGE_IDS = [
+  'dashboard',
+  'favorites',
+  'notes',
+  'quick_memo',
+  'projects',
+  'mail',
+  'schedule',
+  'files',
+  'bookmarks',
+  'ai_tools',
+  'trash',
+  'backup',
+];
 
 export default function App() {
-  const [activeMenu, setActiveMenu] = useHashPage(PAGE_META, 'dashboard');
+  const [activeMenu, setActiveMenu] = useHashPage(PAGE_IDS, 'dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedDate, setSelectedDate] = useState(getTodayStr());
+  const [selectedDate, setSelectedDate] = useState(getTodayDateKey);
+  const [monthDate, setMonthDate] = useState(getTodayDateKey);
 
   const { user, isLoading } = useAuth();
-
-  useEffect(() => {
-    let alreadyRecorded = false;
-    try {
-      alreadyRecorded =
-        window.sessionStorage.getItem(SITE_VISIT_SESSION_KEY) === 'true';
-      if (!alreadyRecorded) {
-        window.sessionStorage.setItem(SITE_VISIT_SESSION_KEY, 'true');
-      }
-    } catch (error) {
-      console.error('Could not check the site visit session marker.', error);
-    }
-
-    if (alreadyRecorded) return;
-
-    supabase.functions
-      .invoke('track-site-visit')
-      .then(({ error }) => {
-        if (error) throw error;
-      })
-      .catch((error) => {
-        try {
-          window.sessionStorage.removeItem(SITE_VISIT_SESSION_KEY);
-        } catch (storageError) {
-          console.error('Could not clear the site visit session marker.', storageError);
-        }
-        console.error('Could not record this site visit.', error);
-      });
-  }, []);
 
   const {
     memoText,
@@ -164,6 +88,16 @@ export default function App() {
     deleteEvent,
     retry: retrySchedules,
   } = useScheduleEvents(user?.id, selectedDate);
+
+  const {
+    events: monthEvents,
+    isLoading: isMonthSchedulesLoading,
+    isReady: areMonthSchedulesReady,
+    error: monthSchedulesError,
+    createEvent: createMonthEvent,
+    deleteEvent: deleteMonthEvent,
+    retry: retryMonthSchedules,
+  } = useScheduleEvents(user?.id, monthDate, 'month');
 
   const {
     tasks: todos,
@@ -203,7 +137,7 @@ export default function App() {
     createFolder,
     renameFolder,
     deleteFolder,
-    retryFolders,
+    retry: retryFolders,
   } = useNotes(user?.id);
 
   const deleteNoteToTrash = async (note) => {
@@ -300,10 +234,16 @@ export default function App() {
   const handleSelectSearchResult = (result) => {
     if (result.type === 'event' && result.date) {
       setSelectedDate(result.date);
+      setMonthDate(`${result.date.slice(0, 7)}-01`);
     }
 
     setActiveMenu(result.target);
     setSearchQuery('');
+  };
+
+  const retryAllSchedules = () => {
+    retrySchedules();
+    retryMonthSchedules();
   };
 
   if (isLoading) {
@@ -316,23 +256,33 @@ export default function App() {
 
   if (!user) return <AuthPage />;
 
-  const pageMeta = PAGE_META[activeMenu];
-
   const persistenceErrors = [
     { key: 'notes', message: notesError, onRetry: retryNotes },
     { key: 'trash', message: trashError, onRetry: retryTrash },
     { key: 'memos', message: memosError, onRetry: retryMemos },
     { key: 'tasks', message: tasksError, onRetry: retryTasks },
-    { key: 'schedules', message: schedulesError, onRetry: retrySchedules },
+    {
+      key: 'schedules',
+      message: schedulesError || monthSchedulesError,
+      onRetry: retryAllSchedules,
+    },
     { key: 'projects', message: projectsError, onRetry: retryProjects },
   ].filter((item) => item.message);
 
   const dashSchedules = filteredSchedules.slice(0, 4);
   const dashTodos = filteredTodos.slice(0, 5);
 
+  const handleChangeScheduleMonth = (date) => {
+    setMonthDate(date);
+    setSelectedDate(date);
+  };
+
+  // 노트와 파일 페이지는 페이지 내부에서 스크롤
+  const usesInternalScroll =
+    activeMenu === 'notes' || activeMenu === 'files';
+
   return (
     <div className="flex h-dvh overflow-hidden bg-canvas text-ink">
-      {/* 사이드바는 본문 스크롤 영역 밖에 유지 */}
       <Sidebar
         activeMenu={activeMenu}
         onSelectMenu={setActiveMenu}
@@ -341,8 +291,7 @@ export default function App() {
       />
 
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {/* 상단 네비는 스크롤되지 않도록 유지 */}
-        <div className="shrink-0">
+        <div className="z-20 shrink-0">
           <Header
             onOpenSidebar={() => setIsSidebarOpen(true)}
             searchQuery={searchQuery}
@@ -354,204 +303,210 @@ export default function App() {
           />
         </div>
 
-        {/* 오른쪽 본문 영역만 스크롤 */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 md:p-6">
-          {pageMeta && activeMenu !== 'dashboard' && (
-            <PageHeader
-              title={pageMeta.title}
-              description={pageMeta.description}
-            />
-          )}
-
-          {persistenceErrors.length > 0 && (
-            <div className="mb-4 space-y-2">
-              {persistenceErrors.map((item) => (
-                <ErrorAlert
-                  key={item.key}
-                  message={item.message}
-                  onRetry={item.onRetry}
-                />
-              ))}
-            </div>
-          )}
-
-          {activeMenu === 'dashboard' && (
-            <div className="flex flex-col gap-4 pb-6">
-              {/* 상단: 날씨 메트릭 바 */}
-              <div>
-                <WeatherWidget />
-              </div>
-
-              {/* 중단: 캘린더 | 일정 | 할 일 */}
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_1fr_1fr]">
-                <div>
-                  <CalendarWidget
-                    selectedDate={selectedDate}
-                    onSelectDate={setSelectedDate}
+        <div
+          className={`min-h-0 flex-1 overscroll-contain ${
+            usesInternalScroll
+              ? 'overflow-hidden'
+              : 'overflow-y-auto'
+          }`}
+        >
+          <div
+            className={`mx-auto w-full max-w-[1800px] px-4 py-4 sm:px-5 md:px-6 md:py-5 xl:px-7 ${
+              usesInternalScroll
+                ? 'flex h-full min-h-0 flex-col'
+                : 'min-h-full'
+            }`}
+          >
+            {persistenceErrors.length > 0 && (
+              <div className="mb-4 shrink-0 space-y-2">
+                {persistenceErrors.map((item) => (
+                  <ErrorAlert
+                    key={item.key}
+                    message={item.message}
+                    onRetry={item.onRetry}
                   />
+                ))}
+              </div>
+            )}
+
+            {/* 대시보드 */}
+            {activeMenu === 'dashboard' && (
+              <>
+                <div className="mb-4">
+                  <WeatherWidget />
                 </div>
 
-                <div>
-                  <ScheduleWidget
-                    schedules={dashSchedules}
-                    selectedDate={selectedDate}
-                    isLoading={isSchedulesLoading}
-                    isReady={areSchedulesReady}
-                    onCreateSchedule={createEvent}
-                    onDeleteSchedule={deleteEvent}
-                  />
+                <div className="flex w-full flex-col gap-4 pb-5">
+                  <section className="min-w-0">
+                    <AiToolsWidget />
+                  </section>
+
+                  <section className="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-12">
+                    <div className="min-w-0 md:col-span-1 xl:col-span-3">
+                      <CalendarWidget
+                        selectedDate={selectedDate}
+                        onSelectDate={setSelectedDate}
+                      />
+                    </div>
+
+                    <div className="min-w-0 md:col-span-1 xl:col-span-5">
+                      <ScheduleWidget
+                        schedules={dashSchedules}
+                        selectedDate={selectedDate}
+                        isLoading={isSchedulesLoading}
+                        isReady={areSchedulesReady}
+                        onCreateSchedule={createEvent}
+                        onDeleteSchedule={deleteEvent}
+                      />
+                    </div>
+
+                    <div className="min-w-0 md:col-span-2 xl:col-span-4">
+                      <TodoWidget
+                        todos={dashTodos}
+                        isLoading={isTasksLoading}
+                        isReady={areTasksReady}
+                        onCreateTodo={createTask}
+                        onToggleTodo={toggleTask}
+                        onDeleteTodo={deleteTask}
+                      />
+                    </div>
+                  </section>
+
+                  <section className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-12">
+                    <div className="min-w-0 xl:col-span-4">
+                      <MemoWidget
+                        memoText={memoText}
+                        setMemoText={setMemoText}
+                        onSaveMemo={createQuickMemo}
+                        isLoading={areMemosLoading || Boolean(memosError)}
+                      />
+                    </div>
+                  </section>
                 </div>
+              </>
+            )}
 
-                <div>
-                  <TodoWidget
-                    todos={dashTodos}
-                    isLoading={isTasksLoading}
-                    isReady={areTasksReady}
-                    onCreateTodo={createTask}
-                    onToggleTodo={toggleTask}
-                    onDeleteTodo={deleteTask}
-                  />
-                </div>
-              </div>
+            {/* 메일 */}
+            {activeMenu === 'mail' && <MailPage />}
 
-              {/* 하단: 메모 및 AI 도구 */}
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <MemoWidget
-                  memoText={memoText}
-                  setMemoText={setMemoText}
-                  onSaveMemo={createQuickMemo}
-                  isLoading={areMemosLoading || Boolean(memosError)}
-                />
-
-                <AiToolsWidget compact={true} />
-              </div>
-            </div>
-          )}
-
-          {activeMenu === 'notes' && (
-            <NotesPage
-              notes={notes}
-              folders={folders}
-              onCreateNote={createNote}
-              onUpdateNote={updateNote}
-              onSetNoteFavorite={setNoteFavorite}
-              onDeleteNote={deleteNoteToTrash}
-              onCreateFolder={createFolder}
-              onRenameFolder={renameFolder}
-              onDeleteFolder={deleteFolder}
-              isLoading={isNotesLoading}
-              isFoldersLoading={isFoldersLoading}
-              foldersError={foldersError}
-              onRetryFolders={retryFolders}
-            />
-          )}
-
-          {activeMenu === 'favorites' && (
-            <FavoritesPage
-              userId={user.id}
-              notes={notes}
-              projects={projects}
-              isNotesLoading={isNotesLoading}
-              isProjectsLoading={isProjectsLoading}
-              onSetNoteFavorite={setNoteFavorite}
-              onUpdateProject={updateProject}
-              onNavigate={setActiveMenu}
-            />
-          )}
-
-          {activeMenu === 'quick_memo' && (
-            <QuickMemoPage
-              quickMemos={quickMemos}
-              onCreateMemo={createQuickMemo}
-              onUpdateMemo={updateQuickMemo}
-              onMoveToTrash={archiveQuickMemo}
-              isLoading={areMemosLoading || Boolean(memosError)}
-            />
-          )}
-
-          {activeMenu === 'projects' && (
-            <ProjectsPage
-              projects={projects}
-              isLoading={isProjectsLoading}
-              isReady={areProjectsReady}
-              onCreateProject={createProject}
-              onUpdateProject={updateProject}
-              onDeleteProject={deleteProject}
-            />
-          )}
-
-          {activeMenu === 'schedule' && (
-            <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
-              <div>
-                <CalendarWidget
-                  selectedDate={selectedDate}
-                  onSelectDate={setSelectedDate}
+            {/* 노트 */}
+            {activeMenu === 'notes' && (
+              <div className="min-h-0 flex-1">
+                <NotesPage
+                  notes={notes}
+                  folders={folders}
+                  onCreateNote={createNote}
+                  onUpdateNote={updateNote}
+                  onSetNoteFavorite={setNoteFavorite}
+                  onDeleteNote={deleteNoteToTrash}
+                  onCreateFolder={createFolder}
+                  onRenameFolder={renameFolder}
+                  onDeleteFolder={deleteFolder}
+                  isLoading={isNotesLoading}
+                  isFoldersLoading={isFoldersLoading}
+                  foldersError={foldersError}
+                  onRetryFolders={retryFolders}
                 />
               </div>
+            )}
 
-              <ScheduleWidget
-                schedules={filteredSchedules}
-                selectedDate={selectedDate}
-                isLoading={isSchedulesLoading}
-                isReady={areSchedulesReady}
-                onCreateSchedule={createEvent}
-                onDeleteSchedule={deleteEvent}
+            {/* 즐겨찾기 */}
+            {activeMenu === 'favorites' && (
+              <FavoritesPage
+                userId={user.id}
+                notes={notes}
+                projects={projects}
+                isNotesLoading={isNotesLoading}
+                isProjectsLoading={isProjectsLoading}
+                onSetNoteFavorite={setNoteFavorite}
+                onUpdateProject={updateProject}
+                onNavigate={setActiveMenu}
               />
-            </div>
-          )}
+            )}
 
-          {activeMenu === 'tasks' && (
-            <TodoWidget
-              todos={filteredTodos}
-              isLoading={isTasksLoading}
-              isReady={areTasksReady}
-              onCreateTodo={createTask}
-              onToggleTodo={toggleTask}
-              onDeleteTodo={deleteTask}
-            />
-          )}
+            {/* 빠른 메모 */}
+            {activeMenu === 'quick_memo' && (
+              <QuickMemoPage
+                quickMemos={quickMemos}
+                onCreateMemo={createQuickMemo}
+                onUpdateMemo={updateQuickMemo}
+                onMoveToTrash={archiveQuickMemo}
+                isLoading={areMemosLoading || Boolean(memosError)}
+              />
+            )}
 
-          {activeMenu === 'bookmarks' && (
-            <BookmarksPage key={user.id} userId={user.id} />
-          )}
+            {/* 프로젝트 */}
+            {activeMenu === 'projects' && (
+              <ProjectsPage
+                projects={projects}
+                isLoading={isProjectsLoading}
+                isReady={areProjectsReady}
+                onCreateProject={createProject}
+                onUpdateProject={updateProject}
+                onDeleteProject={deleteProject}
+              />
+            )}
 
-          {activeMenu === 'files' && (
-            <FilesPage key={user.id} userId={user.id} />
-          )}
+            {/* 독립 일정 관리 페이지 */}
+            {activeMenu === 'schedule' && (
+              <SchedulePage
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+                monthDate={monthDate}
+                onChangeMonth={handleChangeScheduleMonth}
+                events={monthEvents}
+                isLoading={isMonthSchedulesLoading}
+                isReady={areMonthSchedulesReady}
+                onCreateSchedule={createMonthEvent}
+                onDeleteSchedule={deleteMonthEvent}
+              />
+            )}
 
-          {activeMenu === 'backup' && (
-            <BackupPage
-              key={user.id}
-              userId={user.id}
-              memoText={memoText}
-              quickMemos={quickMemos}
-              mergeBackupMemos={mergeBackupMemos}
-              onRestoreComplete={() => {
-                retryNotes();
-                retryFolders();
-                retryTasks();
-                retrySchedules();
-                retryProjects();
-                retryTrash();
-              }}
-            />
-          )}
+            {/* 북마크 */}
+            {activeMenu === 'bookmarks' && (
+              <BookmarksPage key={user.id} userId={user.id} />
+            )}
 
-          {activeMenu === 'service_limits' && <ServiceLimitsPage />}
+            {/* 파일 보관함 */}
+            {activeMenu === 'files' && (
+              <div className="min-h-0 flex-1">
+                <FilesPage key={user.id} userId={user.id} />
+              </div>
+            )}
 
-          {activeMenu === 'ai_tools' && (
-            <AiToolsWidget compact={false} />
-          )}
+            {/* 백업 */}
+            {activeMenu === 'backup' && (
+              <BackupPage
+                key={user.id}
+                userId={user.id}
+                memoText={memoText}
+                quickMemos={quickMemos}
+                mergeBackupMemos={mergeBackupMemos}
+                onRestoreComplete={() => {
+                  retryNotes();
+                  retryFolders();
+                  retryTasks();
+                  retryAllSchedules();
+                  retryProjects();
+                  retryTrash();
+                }}
+              />
+            )}
 
-          {activeMenu === 'trash' && (
-            <TrashPage
-              items={trash}
-              isLoading={isTrashLoading}
-              onRestore={restoreFromTrash}
-              onDelete={handleDeleteTrashItem}
-              onEmpty={handleEmptyTrash}
-            />
-          )}
+            {/* AI 도구 */}
+            {activeMenu === 'ai_tools' && <AiToolsPage />}
+
+            {/* 휴지통 */}
+            {activeMenu === 'trash' && (
+              <TrashPage
+                items={trash}
+                isLoading={isTrashLoading}
+                onRestore={restoreFromTrash}
+                onDelete={handleDeleteTrashItem}
+                onEmpty={handleEmptyTrash}
+              />
+            )}
+          </div>
         </div>
       </main>
     </div>

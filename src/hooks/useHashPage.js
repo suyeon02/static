@@ -1,26 +1,26 @@
 import { useCallback, useEffect, useState } from 'react';
 
-function readHashPage(pages, fallback) {
+function readHashPage(pageIds, fallback) {
   const id = window.location.hash.slice(1);
-  return Object.hasOwn(pages, id) ? id : fallback;
+  return pageIds.includes(id) ? id : fallback;
 }
 
-export default function useHashPage(pages, fallback) {
-  const [page, setPage] = useState(() => readHashPage(pages, fallback));
+export default function useHashPage(pageIds, fallback) {
+  const [page, setPage] = useState(() => readHashPage(pageIds, fallback));
 
   useEffect(() => {
-    const handleHashChange = () => setPage(readHashPage(pages, fallback));
+    const handleHashChange = () => setPage(readHashPage(pageIds, fallback));
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
-  }, [pages, fallback]);
+  }, [pageIds, fallback]);
 
   const navigate = useCallback(
     (id) => {
-      if (!Object.hasOwn(pages, id)) return;
+      if (!pageIds.includes(id)) return;
       setPage(id);
       if (window.location.hash !== `#${id}`) window.location.hash = id;
     },
-    [pages]
+    [pageIds],
   );
 
   return [page, navigate];

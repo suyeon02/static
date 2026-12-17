@@ -1,4 +1,11 @@
+
 project_id = "my-desk"
 
 [functions.send-push-reminders]
+verify_jwt = false
+
+[functions.mail-api]
+verify_jwt = true
+
+[functions.mail-oauth-callback]
 verify_jwt = false

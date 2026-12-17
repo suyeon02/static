@@ -1,9 +1,20 @@
+
 import { useRef, useState } from 'react';
-import { Archive, Download, FileUp, LoaderCircle, CloudUpload } from 'lucide-react';
+import {
+  Archive,
+  Download,
+  FileUp,
+  LoaderCircle,
+  CloudUpload,
+  X,
+  CheckCircle2,
+  ShieldCheck,
+  FileArchive,
+  Check,
+} from 'lucide-react';
+import PageHeader from '../common/PageHeader';
 import { createBackupZip, restoreBackupZip } from '../../lib/backup';
 import { getLocalizedErrorMessage } from '../../lib/userFacingError';
-import CardHeader from '../common/CardHeader';
-import SwipePanels from '../common/SwipePanels';
 
 const STATUS_LABELS = {
   working: '진행 중',
@@ -25,8 +36,23 @@ const CATEGORY_LABELS = {
   files: '업로드한 파일',
 };
 
+const BACKUP_ITEMS = [
+  '노트 및 폴더',
+  '할 일 및 일정',
+  '프로젝트 및 북마크',
+  '메모 및 업로드한 파일',
+];
+
 function getErrorMessage(error) {
   return getLocalizedErrorMessage(error, '다시 시도해 주세요.');
+}
+
+function formatFileSize(size) {
+  if (size < 1024 * 1024) {
+    return `${(size / 1024).toFixed(1)} KB`;
+  }
+
+  return `${(size / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export default function BackupPage({
@@ -44,15 +70,25 @@ export default function BackupPage({
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef(null);
 
+  const isBusy = Boolean(busyAction);
+
   const updateProgress = (category, next) => {
-    setProgress((current) => ({ ...current, [category]: next }));
+    setProgress((current) => ({
+      ...current,
+      [category]: next,
+    }));
+  };
+
+  const resetStatus = () => {
+    setProgress({});
+    setOperationError('');
+    setCompletedAction('');
   };
 
   const handleCreateBackup = async () => {
     setBusyAction('export');
-    setProgress({});
-    setOperationError('');
-    setCompletedAction('');
+    resetStatus();
+
     try {
       const blob = await createBackupZip({
         userId,
@@ -60,34 +96,42 @@ export default function BackupPage({
         quickMemos,
         onProgress: updateProgress,
       });
+
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
+
       link.href = url;
       link.download = `static-backup-${new Date().toISOString().slice(0, 10)}.zip`;
       link.style.display = 'none';
+
       document.body.appendChild(link);
       link.click();
       link.remove();
+
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setCompletedAction('ZIP 백업 파일을 다운로드했습니다.');
+
+      setCompletedAction('백업 파일을 다운로드했습니다.');
     } catch (error) {
-      setOperationError(`백업을 완료하지 못했습니다. ${getErrorMessage(error)}`);
+      setOperationError(
+        `백업을 완료하지 못했습니다. ${getErrorMessage(error)}`,
+      );
     } finally {
       setBusyAction('');
     }
   };
 
   const handleRestore = async () => {
-    if (!backupFile) return;
+    if (!backupFile || isBusy) return;
+
     const confirmed = window.confirm(
-      '선택한 STATIC 백업을 현재 로그인한 계정에 병합하시겠습니까? 기존 데이터와 파일은 유지되며, ID나 경로가 중복되는 항목은 덮어쓰지 않습니다.',
+      '선택한 백업 파일을 현재 계정에 병합하시겠습니까?\n\n기존 데이터와 파일은 유지되며, 중복 항목은 건너뜁니다.',
     );
+
     if (!confirmed) return;
 
     setBusyAction('restore');
-    setProgress({});
-    setOperationError('');
-    setCompletedAction('');
+    resetStatus();
+
     try {
       const results = await restoreBackupZip({
         file: backupFile,
@@ -95,181 +139,377 @@ export default function BackupPage({
         mergeBackupMemos,
         onProgress: updateProgress,
       });
+
       const errorCount = Object.values(results).reduce(
-        (total, result) => total + result.errors.length,
+        (total, result) => total + (result.errors?.length || 0),
         0,
       );
+
       setCompletedAction(
         errorCount
-          ? '오류와 함께 복원이 완료되었습니다. 아래 항목별 내용을 확인해 주세요.'
-          : '복원이 완료되었습니다. 기존 데이터와 파일은 그대로 유지했습니다.',
+          ? '복원이 완료되었습니다. 일부 항목에 오류가 있습니다.'
+          : '복원이 완료되었습니다. 기존 데이터는 유지했습니다.',
       );
+
       onRestoreComplete();
     } catch (error) {
-      setOperationError(`복원을 완료하지 못했습니다. ${getErrorMessage(error)}`);
+      setOperationError(
+        `복원을 완료하지 못했습니다. ${getErrorMessage(error)}`,
+      );
     } finally {
       setBusyAction('');
     }
   };
 
-  const handleFileDrop = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-    const files = e.dataTransfer.files;
-    if (files && files.length > 0) {
-      const file = files[0];
-      if (!file.name.endsWith('.zip')) {
-        alert('ZIP 파일만 업로드할 수 있습니다.');
-        return;
+  const handleFileSelect = (file) => {
+    if (!file) return;
+
+    if (!file.name.toLowerCase().endsWith('.zip')) {
+      window.alert('ZIP 파일만 업로드할 수 있습니다.');
+
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
       }
-      setBackupFile(file);
-      setProgress({});
-      setOperationError('');
-      setCompletedAction('');
+
+      return;
+    }
+
+    setBackupFile(file);
+    resetStatus();
+  };
+
+  const handleFileDrop = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDragOver(false);
+
+    if (!isBusy) {
+      handleFileSelect(event.dataTransfer.files?.[0]);
     }
   };
 
-  const isBusy = Boolean(busyAction);
+  const removeBackupFile = (event) => {
+    event.stopPropagation();
+    setBackupFile(null);
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const openFilePicker = () => {
+    if (!isBusy && !backupFile) {
+      fileInputRef.current?.click();
+    }
+  };
+
+  const handleDropzoneKeyDown = (event) => {
+    if (
+      !backupFile &&
+      !isBusy &&
+      (event.key === 'Enter' || event.key === ' ')
+    ) {
+      event.preventDefault();
+      openFilePicker();
+    }
+  };
 
   return (
-    <div className="max-w-3xl space-y-6">
-      <SwipePanels labels={['BACKUP', 'RESTORE']} label="Backup sections">
-        <section className="ui-card space-y-4">
-          <CardHeader title="전체 데이터 백업" icon={Archive} />
-          <p className="text-small leading-relaxed text-muted">
-            현재 로그인한 계정의 노트, 폴더, 할 일, 일정, 프로젝트, 북마크,
-            휴지통, 메모와 업로드한 모든 파일을 원래 파일명 그대로 ZIP 파일 하나에
-            담아 내려받습니다.
-          </p>
-          <button
-            type="button"
-            onClick={handleCreateBackup}
-            disabled={isBusy}
-            className="ui-btn ui-btn-primary"
-          >
-            {busyAction === 'export' ? (
-              <LoaderCircle size={14} className="animate-spin" />
-            ) : (
-              <Download size={14} />
-            )}
-            {busyAction === 'export' ? 'CREATING ZIP…' : 'DOWNLOAD ZIP BACKUP'}
-          </button>
-        </section>
+    <div className="min-w-0 space-y-5">
+    
 
-        <section className="ui-card space-y-4">
-          <CardHeader title="ZIP 파일에서 복원" icon={FileUp} />
-          
-          {/* 안내 박스 (기존 프로젝트 톤앤매너 적용) */}
-          <div className="rounded border border-line-soft bg-subtle p-3 text-small leading-relaxed text-muted">
-            복원은 <strong className="text-ink font-bold">병합 방식</strong>으로 진행되며, 기존 데이터와 파일이 항상 우선합니다. ID가 같은 항목이나 경로가 같은 파일은 덮어쓰지 않고 건너뜁니다. 폴더를 노트보다 먼저 가져오며, 복원한 데이터는 현재 로그인한 계정에 저장됩니다.
-          </div>
+      <div className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-2">
+        {/* 데이터 백업 */}
+        <section className="flex min-w-0 flex-col rounded-xl border border-black/[0.06] bg-white p-5">
+          <div className="mb-5 flex items-center gap-2.5 border-b border-black/[0.06] pb-4">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#F5F5F5]">
+              <Archive size={17} className="text-[#555555]" />
+            </div>
 
-          {/* 드래그 앤 드롭 파일 업로드 영역 */}
-          <div>
-            <div
-              onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
-              onDragLeave={() => setIsDragOver(false)}
-              onDrop={handleFileDrop}
-              onClick={() => fileInputRef.current?.click()}
-              className={`border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-all ${
-                isDragOver ? 'border-ink bg-subtle' : 'border-line bg-canvas hover:border-ink/50'
-              }`}
-            >
-              {!backupFile ? (
-                <>
-                  <div className="flex justify-center text-ink mb-2">
-                    <CloudUpload size={28} />
-                  </div>
-                  <div className="text-small font-bold text-ink mb-1">
-                    STATIC 백업 ZIP 파일을 여기에 드래그하거나 클릭하여 선택하세요.
-                  </div>
-                  <div className="text-meta text-muted">지원 형식: .zip (최대 500MB)</div>
-                </>
-              ) : (
-                <div className="text-small font-bold text-ink">
-                  ✅ {backupFile.name}
-                </div>
-              )}
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".zip,application/zip"
-                disabled={isBusy}
-                className="hidden"
-                onChange={(event) => {
-                  setBackupFile(event.target.files?.[0] || null);
-                  setProgress({});
-                  setOperationError('');
-                  setCompletedAction('');
-                }}
-              />
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-[#292929]">
+                데이터 백업
+              </h2>
+              <p className="mt-0.5 text-xs text-[#888888]">
+                저장된 데이터를 안전하게 보관합니다.
+              </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleRestore}
-            disabled={!backupFile || isBusy}
-            className="ui-btn ui-btn-secondary"
-          >
-            {busyAction === 'restore' ? (
-              <LoaderCircle size={14} className="animate-spin" />
-            ) : (
-              <FileUp size={14} />
-            )}
-            {busyAction === 'restore' ? 'RESTORING…' : 'RESTORE & MERGE'}
-          </button>
-        </section>
-      </SwipePanels>
+          <div className="flex flex-1 flex-col">
+            <p className="text-sm leading-relaxed text-[#666666]">
+              STATIC에 저장된 데이터를 하나의 ZIP 파일로 다운로드합니다.
+            </p>
 
-      {(completedAction || operationError || Object.keys(progress).length > 0) && (
+            <div className="mt-5">
+              <p className="mb-3 text-xs font-semibold text-[#555555]">
+                백업 포함 항목
+              </p>
+
+              <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {BACKUP_ITEMS.map((item) => (
+                  <li
+                    key={item}
+                    className="flex min-w-0 items-center gap-2 text-sm text-[#555555]"
+                  >
+                    <Check
+                      size={14}
+                      className="shrink-0 text-[#777777]"
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="mt-auto border-t border-black/[0.06] pt-5">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <span className="text-xs text-[#888888]">
+                  전체 데이터 · ZIP 파일
+                </span>
+                <span className="text-xs text-[#888888]">
+                  날짜별 파일명 자동 생성
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCreateBackup}
+                disabled={isBusy}
+                className="ui-btn ui-btn-primary w-full justify-center"
+              >
+                {busyAction === 'export' ? (
+                  <LoaderCircle size={14} className="animate-spin" />
+                ) : (
+                  <Download size={14} />
+                )}
+                {busyAction === 'export'
+                  ? '백업 생성 중...'
+                  : 'ZIP 백업 다운로드'}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 데이터 복원 */}
+        <section className="flex min-w-0 flex-col rounded-xl border border-black/[0.06] bg-white p-5">
+          <div className="mb-5 flex items-center gap-2.5 border-b border-black/[0.06] pb-4">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#F5F5F5]">
+              <FileUp size={17} className="text-[#555555]" />
+            </div>
+
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-[#292929]">
+                데이터 복원
+              </h2>
+              <p className="mt-0.5 text-xs text-[#888888]">
+                기존 백업 파일에서 데이터를 가져옵니다.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-1 flex-col">
+            <p className="text-sm leading-relaxed text-[#666666]">
+              이전에 다운로드한 백업 ZIP 파일을 선택해 현재 계정에 복원합니다.
+            </p>
+
+            <div className="mt-5">
+              <p className="mb-2 text-xs font-semibold text-[#555555]">
+                백업 파일 선택
+              </p>
+
+              <div
+                role="button"
+                tabIndex={backupFile || isBusy ? -1 : 0}
+                aria-label="백업 ZIP 파일 선택"
+                aria-disabled={isBusy || Boolean(backupFile)}
+                onClick={openFilePicker}
+                onKeyDown={handleDropzoneKeyDown}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  if (!isBusy) setIsDragOver(true);
+                }}
+                onDragLeave={(event) => {
+                  event.preventDefault();
+                  setIsDragOver(false);
+                }}
+                onDrop={handleFileDrop}
+                className={`flex min-h-[150px] flex-col items-center justify-center rounded-lg border border-dashed px-4 py-5 text-center transition-colors ${
+                  isDragOver
+                    ? 'border-[#555555] bg-[#F3F3F3]'
+                    : 'border-black/[0.14] bg-[#FAFAFA] hover:border-black/[0.3] hover:bg-[#F5F5F5]'
+                } ${
+                  isBusy
+                    ? 'pointer-events-none opacity-50'
+                    : !backupFile
+                      ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#777777] focus:ring-offset-2'
+                      : ''
+                }`}
+              >
+                {backupFile ? (
+                  <div className="flex w-full items-center gap-3 text-left">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#F0F0F0]">
+                      <FileArchive size={20} className="text-[#555555]" />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <p className="break-all text-sm font-semibold text-[#333333]">
+                        {backupFile.name}
+                      </p>
+                      <p className="mt-1 text-xs text-[#888888]">
+                        {formatFileSize(backupFile.size)}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={removeBackupFile}
+                      disabled={isBusy}
+                      aria-label="선택한 파일 취소"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-md text-[#888888] transition-colors hover:bg-[#EAEAEA] hover:text-[#333333]"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-[#EEEEEE]">
+                      <CloudUpload size={21} className="text-[#666666]" />
+                    </div>
+
+                    <p className="text-sm font-semibold text-[#444444]">
+                      ZIP 파일을 선택하거나 끌어놓으세요.
+                    </p>
+
+                    <p className="mt-1.5 text-xs text-[#999999]">
+                      이 영역을 클릭해 파일을 선택할 수 있습니다.
+                    </p>
+                    <p className="mt-2 text-[11px] text-[#AAAAAA]">
+                      지원 형식: ZIP
+                    </p>
+                  </>
+                )}
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  disabled={isBusy}
+                  className="hidden"
+                  onClick={(event) => event.stopPropagation()}
+                  onChange={(event) => {
+                    handleFileSelect(event.target.files?.[0]);
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 rounded-lg bg-[#F8F8F8] p-3.5">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck
+                  size={16}
+                  className="mt-0.5 shrink-0 text-[#777777]"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#555555]">
+                    기존 데이터를 유지하며 병합합니다.
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-[#888888]">
+                    기존 데이터와 파일은 삭제되지 않으며, ID 또는 경로가
+                    중복되는 항목은 건너뜁니다.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-auto border-t border-black/[0.06] pt-5">
+              <button
+                type="button"
+                onClick={handleRestore}
+                disabled={!backupFile || isBusy}
+                className="ui-btn ui-btn-primary w-full justify-center"
+              >
+                {busyAction === 'restore' ? (
+                  <LoaderCircle size={14} className="animate-spin" />
+                ) : (
+                  <FileUp size={14} />
+                )}
+                {busyAction === 'restore'
+                  ? '복원 중...'
+                  : '백업 데이터 복원'}
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* 작업 결과 */}
+      {(completedAction ||
+        operationError ||
+        Object.keys(progress).length > 0) && (
         <section
+          className="rounded-xl border border-black/[0.06] bg-white p-5"
           aria-live="polite"
-          className="ui-card space-y-3"
         >
-          <CardHeader title="OPERATION STATUS" />
+          <div className="mb-4 flex items-center gap-2.5 border-b border-black/[0.06] pb-4">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#F5F5F5]">
+              <CheckCircle2 size={16} className="text-[#555555]" />
+            </div>
+            <h2 className="text-base font-bold text-[#292929]">
+              작업 결과
+            </h2>
+          </div>
+
           {completedAction && (
-            <p className="text-small text-green-800">{completedAction}</p>
+            <div className="mb-4 flex items-start gap-2 text-sm text-[#39734B]">
+              <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
+              <p>{completedAction}</p>
+            </div>
           )}
+
           {operationError && (
-            <p role="alert" className="text-small text-red-800">
+            <p role="alert" className="mb-4 text-sm text-[#B54747]">
               {operationError}
             </p>
           )}
-          <ul className="space-y-2">
+
+          <ul className="divide-y divide-black/[0.06]">
             {Object.entries(progress).map(([category, item]) => (
-              <li
-                key={category}
-                className="rounded border border-line-soft bg-canvas p-3 text-meta"
-              >
+              <li key={category} className="py-3 first:pt-0 last:pb-0">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="font-bold">
+                  <span className="text-sm font-semibold text-[#444444]">
                     {CATEGORY_LABELS[category] || category}
                   </span>
+
                   <span
-                    className={
+                    className={`shrink-0 text-xs font-medium ${
                       item.status === 'error'
-                        ? 'text-red-700'
+                        ? 'text-[#B54747]'
                         : item.status === 'done'
-                          ? 'text-green-800'
-                          : 'text-muted'
-                    }
+                          ? 'text-[#39734B]'
+                          : 'text-[#888888]'
+                    }`}
                   >
                     {STATUS_LABELS[item.status] || item.status}
                   </span>
                 </div>
+
                 {item.total > 0 && (
                   <progress
-                    className="mt-2 h-1 w-full accent-ink"
+                    className="mt-2 h-1 w-full accent-[#444444]"
                     value={item.done || 0}
                     max={item.total}
                   />
                 )}
-                <p className="mt-1 break-words text-muted">{item.message}</p>
+
+                {item.message && (
+                  <p className="mt-1 break-words text-xs leading-relaxed text-[#888888]">
+                    {item.message}
+                  </p>
+                )}
+
                 {item.errors?.length > 0 && (
-                  <ul className="mt-2 list-disc space-y-1 pl-4 text-red-800">
+                  <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-[#B54747]">
                     {item.errors.map((error, index) => (
                       <li key={`${index}-${error}`} className="break-words">
                         {error}

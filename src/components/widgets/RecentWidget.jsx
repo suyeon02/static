@@ -1,3 +1,4 @@
+
 import React from 'react';
 import { FileText } from 'lucide-react';
 import WidgetCard from '../common/WidgetCard';
@@ -5,28 +6,35 @@ import WidgetCard from '../common/WidgetCard';
 export default function RecentWidget({ recentDocs, onSelectDoc }) {
   return (
     <WidgetCard title="RECENT">
-      <div className="flex-1 overflow-y-auto space-y-1.5">
-        {recentDocs.length === 0 && (
-          <p className="ui-empty">No recent notes.</p>
-        )}
-        {recentDocs.map((doc) => (
-          <button
-            key={doc.id}
-            onClick={() => onSelectDoc && onSelectDoc(doc)}
-            type="button"
-            className="w-full min-h-9 flex items-center justify-between gap-3 px-3 py-2 bg-canvas hover:bg-hover rounded text-left transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <FileText size={14} className="shrink-0 text-ink" />
-              <span className="text-small font-medium truncate">
-                {doc.title}
+      <div className="min-h-0 flex-1 space-y-0 overflow-y-auto">
+        {recentDocs.length === 0 ? (
+          <p className="py-6 text-center text-xs text-[#999999]">
+            최근 문서가 없습니다.
+          </p>
+        ) : (
+          recentDocs.map((doc) => (
+            <button
+              key={doc.id}
+              onClick={() => onSelectDoc && onSelectDoc(doc)}
+              type="button"
+              className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-3 border-b border-black/[0.06] px-1 py-2 text-left transition-colors last:border-b-0 hover:bg-[#F7F7F7]"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <FileText
+                  size={14}
+                  className="shrink-0 text-[#888888]"
+                />
+                <span className="truncate text-xs font-medium text-[#333333]">
+                  {doc.title}
+                </span>
+              </div>
+
+              <span className="shrink-0 text-[10px] tabular-nums text-[#999999]">
+                {doc.updatedAt}
               </span>
-            </div>
-            <span className="shrink-0 text-meta text-muted tabular-nums">
-              {doc.updatedAt}
-            </span>
-          </button>
-        ))}
+            </button>
+          ))
+        )}
       </div>
     </WidgetCard>
   );

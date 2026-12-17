@@ -18,36 +18,17 @@ import {
 const STATUS_OPTIONS = ['TODO', 'IN_PROGRESS', 'DONE'];
 
 const LINK_FIELDS = [
-  {
-    key: 'repository',
-    label: '저장소',
-    placeholder: '저장소 주소',
-    icon: GitBranch,
-  },
-  {
-    key: 'website',
-    label: '사이트',
-    placeholder: '배포된 사이트 주소',
-    icon: Globe,
-  },
-  {
-    key: 'admin',
-    label: '관리 페이지',
-    placeholder: 'DB·배포 관리 페이지 주소',
-    icon: Settings,
-  },
-  {
-    key: 'docs',
-    label: '문서',
-    placeholder: '기획·개발 문서 주소',
-    icon: FileText,
-  },
+  { key: 'repository', label: '저장소', placeholder: '저장소 주소', icon: GitBranch },
+  { key: 'website', label: '사이트', placeholder: '배포된 사이트 주소', icon: Globe },
+  { key: 'admin', label: '관리 페이지', placeholder: 'DB·배포 관리 페이지 주소', icon: Settings },
+  { key: 'docs', label: '문서', placeholder: '기획·개발 문서 주소', icon: FileText },
 ];
 
 function normalizeUrl(value) {
   if (typeof value !== 'string') return null;
 
   const trimmed = value.trim();
+
   if (!trimmed || trimmed.startsWith('//')) return null;
 
   if (
@@ -59,9 +40,7 @@ function normalizeUrl(value) {
 
   try {
     const url = new URL(
-      /^https?:\/\//i.test(trimmed)
-        ? trimmed
-        : `https://${trimmed}`,
+      /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`,
     );
 
     if (
@@ -88,18 +67,16 @@ function ProjectLinks({ project, isReady, onUpdateProject }) {
 
   const savedLinks = LINK_FIELDS.flatMap((field) => {
     const href = normalizeUrl(project.links?.[field.key]);
-
     return href ? [{ ...field, href }] : [];
   });
 
   const startEditing = () => {
     const nextDraft = {};
 
-    for (const field of LINK_FIELDS) {
+    LINK_FIELDS.forEach((field) => {
       const value = project.links?.[field.key];
-      nextDraft[field.key] =
-        typeof value === 'string' ? value : '';
-    }
+      nextDraft[field.key] = typeof value === 'string' ? value : '';
+    });
 
     setDraft(nextDraft);
     setError('');
@@ -116,14 +93,13 @@ function ProjectLinks({ project, isReady, onUpdateProject }) {
     for (const field of LINK_FIELDS) {
       const raw = (draft[field.key] || '').trim();
 
-      // 빈 값은 저장 결과에서 제외하여 링크를 제거합니다.
       if (!raw) continue;
 
       const normalized = normalizeUrl(raw);
 
       if (!normalized) {
         setError(
-          `${field.label}: 아이디·비밀번호가 포함되지 않은 HTTP 또는 HTTPS 주소를 입력해 주세요.`,
+          `${field.label}: 올바른 HTTP 또는 HTTPS 주소를 입력해 주세요.`,
         );
         return;
       }
@@ -139,15 +115,13 @@ function ProjectLinks({ project, isReady, onUpdateProject }) {
       const updated = await onUpdateProject(project.id, { links });
 
       if (!updated) {
-        setError(
-          '링크를 저장하지 못했습니다. 상단 오류 메시지도 확인해 주세요.',
-        );
+        setError('링크를 저장하지 못했습니다. 다시 시도해 주세요.');
         return;
       }
 
       setIsEditing(false);
     } catch {
-      setError('링크 저장 중 오류가 발생했습니다. 다시 시도해 주세요.');
+      setError('링크 저장 중 오류가 발생했습니다.');
     } finally {
       savingRef.current = false;
       setIsSaving(false);
@@ -155,10 +129,10 @@ function ProjectLinks({ project, isReady, onUpdateProject }) {
   };
 
   return (
-    <div className="min-w-0 border-t border-line-soft pt-3">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-meta font-bold text-muted">
-          <Link2 size={13} aria-hidden="true" />
+    <div className="min-w-0 border-t border-gray-100 pt-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-gray-500">
+          <Link2 size={12} />
           QUICK LINKS
         </span>
 
@@ -167,72 +141,74 @@ function ProjectLinks({ project, isReady, onUpdateProject }) {
             type="button"
             onClick={startEditing}
             disabled={!isReady}
-            className="ui-btn h-8 px-2 text-meta hover:bg-hover"
+            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {savedLinks.length > 0 ? (
-              <Pencil size={12} aria-hidden="true" />
+              <Pencil size={12} />
             ) : (
-              <Plus size={12} aria-hidden="true" />
+              <Plus size={12} />
             )}
-            {savedLinks.length > 0 ? '링크 수정' : '링크 추가'}
+            <span>{savedLinks.length > 0 ? '편집' : '추가'}</span>
           </button>
         )}
       </div>
 
       {isEditing ? (
-        <form onSubmit={saveLinks} className="space-y-3">
-          <p className="text-meta leading-relaxed text-muted">
-            주소만 저장하세요. 비밀번호·API 키·로그인 토큰이 포함된
-            링크는 입력하지 마세요.
+        <form
+          onSubmit={saveLinks}
+          className="space-y-2.5 rounded-xl border border-gray-200 bg-[#F9FAFB] p-3"
+        >
+          <p className="text-[11px] leading-relaxed text-gray-500">
+            비밀번호, API 키, 로그인 토큰이 포함된 주소는 저장하지 마세요.
           </p>
 
-          {LINK_FIELDS.map((field) => {
-            const Icon = field.icon;
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {LINK_FIELDS.map((field) => {
+              const Icon = field.icon;
 
-            return (
-              <label
-                key={field.key}
-                className="flex min-w-0 flex-col gap-1.5"
-              >
-                <span className="flex items-center gap-1.5 text-small text-ink">
-                  <Icon size={13} aria-hidden="true" />
-                  {field.label}
-                </span>
+              return (
+                <label
+                  key={field.key}
+                  className="flex min-w-0 flex-col gap-1"
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-gray-700">
+                    <Icon size={12} />
+                    <span>{field.label}</span>
+                  </span>
 
-                <input
-                  type="text"
-                  inputMode="url"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={draft[field.key] || ''}
-                  onChange={(event) => {
-                    const value = event.target.value;
+                  <input
+                    type="text"
+                    inputMode="url"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={draft[field.key] || ''}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        [field.key]: event.target.value,
+                      }))
+                    }
+                    placeholder={field.placeholder}
+                    disabled={isSaving || !isReady}
+                    className="h-9 w-full min-w-0 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-900 outline-none focus:border-gray-400"
+                  />
+                </label>
+              );
+            })}
+          </div>
 
-                    setDraft((current) => ({
-                      ...current,
-                      [field.key]: value,
-                    }));
-                  }}
-                  placeholder={field.placeholder}
-                  disabled={isSaving || !isReady}
-                  className="ui-input"
-                />
-              </label>
-            );
-          })}
-
-          <p className="text-meta text-muted">
-            주소를 비우고 저장하면 해당 링크가 제거됩니다.
+          <p className="text-[11px] text-gray-400">
+            주소를 비우고 저장하면 해당 링크가 삭제됩니다.
           </p>
 
           {error && (
-            <p role="alert" className="text-small text-red-700">
+            <p role="alert" className="text-xs font-medium text-red-600">
               {error}
             </p>
           )}
 
-          <div className="flex justify-end gap-2">
+          <div className="flex justify-end gap-1.5 border-t border-gray-200/80 pt-2.5">
             <button
               type="button"
               onClick={() => {
@@ -240,24 +216,24 @@ function ProjectLinks({ project, isReady, onUpdateProject }) {
                 setError('');
               }}
               disabled={isSaving}
-              className="ui-btn ui-btn-secondary h-8 px-3"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-50 disabled:opacity-40"
             >
-              <X size={13} aria-hidden="true" />
-              취소
+              <X size={12} />
+              <span>취소</span>
             </button>
 
             <button
               type="submit"
               disabled={isSaving || !isReady}
-              className="ui-btn ui-btn-primary h-8 px-3"
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#1E242B] px-3 text-xs font-medium text-white transition-colors hover:bg-gray-800 disabled:bg-gray-200 disabled:text-gray-500"
             >
-              <Save size={13} aria-hidden="true" />
-              {isSaving ? '저장 중...' : '저장'}
+              <Save size={12} />
+              <span>{isSaving ? '저장 중...' : '저장'}</span>
             </button>
           </div>
         </form>
       ) : savedLinks.length > 0 ? (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {savedLinks.map((link) => {
             const Icon = link.icon;
 
@@ -269,23 +245,19 @@ function ProjectLinks({ project, isReady, onUpdateProject }) {
                 rel="noopener noreferrer"
                 referrerPolicy="no-referrer"
                 title={link.href}
-                aria-label={`${project.title} ${link.label} — 새 탭에서 열기`}
-                className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded border border-line-soft bg-subtle px-2.5 py-1.5 text-small text-ink transition-colors hover:border-ink hover:bg-ink hover:text-white"
+                aria-label={`${project.title} ${link.label} 새 탭에서 열기`}
+                className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-medium text-gray-700 transition-colors hover:border-[#1E242B] hover:bg-[#1E242B] hover:text-white"
               >
-                <Icon size={13} aria-hidden="true" />
-                {link.label}
-                <ExternalLink
-                  size={11}
-                  className="shrink-0"
-                  aria-hidden="true"
-                />
+                <Icon size={12} className="shrink-0" />
+                <span className="truncate">{link.label}</span>
+                <ExternalLink size={11} className="shrink-0 opacity-70" />
               </a>
             );
           })}
         </div>
       ) : (
-        <p className="text-small leading-relaxed text-muted">
-          저장소·사이트·관리 페이지·문서를 연결해 보세요.
+        <p className="text-xs leading-relaxed text-gray-400">
+          저장소, 사이트, 관리 페이지 등을 연결할 수 있습니다.
         </p>
       )}
     </div>
@@ -305,10 +277,12 @@ export default function ProjectsPage({
   const [isCreating, setIsCreating] = useState(false);
   const creatingRef = useRef(false);
 
+  const canCreate = Boolean(isReady && title.trim() && !isCreating);
+
   const addProject = async (event) => {
     event.preventDefault();
 
-    if (!title.trim() || !isReady || creatingRef.current) return;
+    if (!canCreate || creatingRef.current) return;
 
     creatingRef.current = true;
     setIsCreating(true);
@@ -334,7 +308,12 @@ export default function ProjectsPage({
   const updateStatus = (id, status) => {
     void onUpdateProject(id, {
       status,
-      progress: status === 'DONE' ? 100 : status === 'TODO' ? 0 : 50,
+      progress:
+        status === 'DONE'
+          ? 100
+          : status === 'TODO'
+            ? 0
+            : 50,
     });
   };
 
@@ -361,11 +340,11 @@ export default function ProjectsPage({
   };
 
   return (
-    <div className="w-full min-w-0 space-y-6">
-      {/* Create form */}
+    <div className="w-full min-w-0 space-y-4">
+      {/* 프로젝트 등록 */}
       <form
         onSubmit={addProject}
-        className="ui-card flex flex-col gap-3 p-5 sm:flex-row sm:items-center"
+        className="flex min-w-0 flex-col gap-2.5 rounded-2xl border border-gray-200/80 bg-white p-4 sm:flex-row sm:items-center"
       >
         <input
           type="text"
@@ -373,173 +352,212 @@ export default function ProjectsPage({
           onChange={(event) => setTag(event.target.value)}
           placeholder="TAG"
           aria-label="프로젝트 태그"
-          className="ui-input h-10 w-full font-bold uppercase sm:w-24"
+          className="h-10 w-full rounded-xl border border-gray-200 bg-white px-3 text-xs font-bold uppercase text-gray-900 outline-none focus:border-gray-400 sm:w-24 sm:shrink-0"
           disabled={!isReady || isCreating}
         />
 
         <input
-  type="text"
-  value={title}
-  onChange={(event) => setTitle(event.target.value)}
-  placeholder="New project name..."
-  aria-label="프로젝트 이름"
-  className="ui-input h-10 min-h-[40px] w-full min-w-0 flex-none text-body sm:flex-1"
-  disabled={!isReady || isCreating}
-/>
+          type="text"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="프로젝트 이름을 입력하세요"
+          aria-label="프로젝트 이름"
+          className="h-10 w-full min-w-0 flex-1 rounded-xl border border-gray-200 bg-white px-3.5 text-xs font-medium text-gray-900 outline-none focus:border-gray-400"
+          disabled={!isReady || isCreating}
+        />
 
         <button
           type="submit"
-          disabled={!isReady || !title.trim() || isCreating}
-          className="ui-btn ui-btn-primary h-10 w-full shrink-0 px-5 sm:w-auto"
+          disabled={!canCreate}
+          className={`inline-flex h-10 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition-colors sm:w-auto ${
+            canCreate
+              ? 'bg-[#1E242B] text-white hover:bg-gray-800'
+              : 'cursor-not-allowed bg-gray-100 text-gray-400'
+          }`}
         >
-          <Plus size={14} aria-hidden="true" />
-          {isCreating ? 'Creating...' : 'Create'}
+          <Plus size={14} />
+          <span>{isCreating ? '등록 중...' : '프로젝트 추가'}</span>
         </button>
       </form>
 
-      {/* List */}
+      {/* 프로젝트 목록 */}
       {isLoading ? (
-        <div className="ui-card py-14 text-center">
-          <p role="status" className="ui-empty">
+        <div className="rounded-2xl border border-gray-200/80 bg-white py-12 text-center">
+          <p role="status" className="text-xs font-medium text-gray-500">
             프로젝트를 불러오는 중...
           </p>
         </div>
       ) : projects.length === 0 ? (
-        <div className="ui-card flex flex-col items-center justify-center gap-3 py-16 text-center">
-          <FolderKanban
-            size={28}
-            className="text-muted opacity-40"
-            aria-hidden="true"
-          />
-          <p className="ui-empty">
-            등록된 프로젝트가 없습니다.
+        <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-gray-200/80 bg-white py-14 text-center">
+          <FolderKanban size={24} className="text-gray-400" />
+
+          <p className="text-xs font-bold text-gray-900">
+            아직 등록된 프로젝트가 없습니다.
+          </p>
+
+          <p className="text-xs text-gray-500">
+            위 입력창에서 첫 번째 프로젝트를 추가해 보세요.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {projects.map((project) => (
-            <div
-              key={project.id}
-              className="ui-card flex min-w-0 flex-col gap-4 p-5 transition-shadow hover:shadow-md"
-            >
-              {/* Header */}
-              <div>
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <span className="ui-tag">
-                    {project.tag}
-                  </span>
-
-                  <div className="-mr-1 flex items-center">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void onUpdateProject(project.id, {
-                          is_favorite: !project.isFavorite,
-                        })
-                      }
-                      aria-label={`${project.title} 즐겨찾기 ${
-                        project.isFavorite ? '해제' : '추가'
-                      }`}
-                      aria-pressed={project.isFavorite}
-                      title={
-                        project.isFavorite
-                          ? '즐겨찾기 해제'
-                          : '즐겨찾기 추가'
-                      }
-                      className={`ui-icon-btn ${
-                        project.isFavorite
-                          ? 'text-amber-500 hover:text-amber-600'
-                          : 'text-muted hover:text-amber-500'
-                      }`}
-                      disabled={!isReady}
-                    >
-                      <Star
-                        size={14}
-                        fill={
-                          project.isFavorite
-                            ? 'currentColor'
-                            : 'none'
-                        }
-                        aria-hidden="true"
-                      />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(project)}
-                      className="ui-icon-btn text-muted hover:text-red-700"
-                      disabled={!isReady}
-                      aria-label={`${project.title} 삭제`}
-                      title="프로젝트 삭제"
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                <h3 className="mb-4 break-words text-[15px] font-semibold leading-snug">
-                  {project.title}
-                </h3>
-
-                {/* Progress */}
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-meta font-bold tabular-nums text-muted">
-                    <span>PROGRESS</span>
-                    <span className="text-ink">
-                      {project.progress}%
-                    </span>
-                  </div>
-
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    step="10"
-                    value={project.progress}
-                    onChange={(event) =>
-                      updateProgress(
-                        project.id,
-                        event.target.value,
-                      )
-                    }
-                    disabled={!isReady}
-                    aria-label={`${project.title} 진행률`}
-                    className="w-full cursor-pointer accent-ink"
-                  />
-                </div>
-              </div>
-
-              {/* Project shortcuts */}
-              <ProjectLinks
-                project={project}
-                isReady={isReady}
-                onUpdateProject={onUpdateProject}
-              />
-
-              {/* Status */}
-              <div className="flex flex-wrap gap-1 border-t border-line-soft pt-3">
-                {STATUS_OPTIONS.map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    onClick={() =>
-                      updateStatus(project.id, status)
-                    }
-                    disabled={!isReady}
-                    aria-pressed={project.status === status}
-                    className={`ui-segment min-h-8 flex-1 ${
-                      project.status === status
-                        ? 'ui-segment-active'
-                        : 'ui-segment-idle'
-                    }`}
-                  >
-                    {status}
-                  </button>
-                ))}
-              </div>
+        <section className="space-y-3 rounded-2xl border border-gray-200/80 bg-white p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-gray-900">
+                프로젝트 목록
+              </h2>
+              <p className="mt-0.5 text-xs text-gray-500">
+                진행 상황과 프로젝트 관련 링크를 관리합니다.
+              </p>
             </div>
-          ))}
-        </div>
+            <span className="rounded-lg bg-[#F4F5F7] px-2.5 py-1 text-xs font-semibold text-gray-700">
+              {projects.length}개
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 items-start gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
+            {projects.map((project) => {
+              const progress = Math.min(
+                100,
+                Math.max(0, Number(project.progress) || 0),
+              );
+
+              return (
+                <article
+                  key={project.id}
+                  className="flex min-w-0 flex-col gap-3.5 rounded-2xl border border-gray-200/80 bg-white p-4 transition-colors hover:border-gray-300"
+                >
+                  <div className="min-w-0 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex max-w-[65%] truncate rounded-lg bg-[#F4F5F7] px-2.5 py-1 text-[11px] font-bold text-gray-700">
+                        {project.tag || 'DEV'}
+                      </span>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onUpdateProject(project.id, {
+                              is_favorite: !project.isFavorite,
+                            })
+                          }
+                          aria-label={`${project.title} 즐겨찾기 ${
+                            project.isFavorite ? '해제' : '추가'
+                          }`}
+                          aria-pressed={project.isFavorite}
+                          title={
+                            project.isFavorite
+                              ? '즐겨찾기 해제'
+                              : '즐겨찾기 추가'
+                          }
+                          className={`inline-flex size-8 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                            project.isFavorite
+                              ? 'text-amber-500 hover:bg-amber-50'
+                              : 'text-gray-400 hover:bg-gray-100 hover:text-amber-500'
+                          }`}
+                          disabled={!isReady}
+                        >
+                          <Star
+                            size={14}
+                            fill={
+                              project.isFavorite
+                                ? 'currentColor'
+                                : 'none'
+                            }
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(project)}
+                          className="inline-flex size-8 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40"
+                          disabled={!isReady}
+                          aria-label={`${project.title} 삭제`}
+                          title="프로젝트 삭제"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <h3 className="break-words text-[15px] font-bold leading-snug text-gray-900">
+                      {project.title}
+                    </h3>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-[11px] font-semibold tracking-wider text-gray-500">
+                          PROGRESS
+                        </span>
+                        <span className="font-bold tabular-nums text-gray-900">
+                          {progress}%
+                        </span>
+                      </div>
+
+                      <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#F4F5F7] focus-within:ring-2 focus-within:ring-[#1E242B]/30">
+                        <div
+                          className="h-full rounded-full bg-[#1E242B] transition-[width] duration-150"
+                          style={{ width: `${progress}%` }}
+                        />
+
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          step="10"
+                          value={progress}
+                          onChange={(event) =>
+                            updateProgress(project.id, event.target.value)
+                          }
+                          disabled={!isReady}
+                          aria-label={`${project.title} 진행률 조정`}
+                          className="absolute -inset-y-2 h-[calc(100%+16px)] w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <ProjectLinks
+                    project={project}
+                    isReady={isReady}
+                    onUpdateProject={onUpdateProject}
+                  />
+
+                  <div className="border-t border-gray-100 pt-3">
+                    <p className="mb-1.5 text-[11px] font-semibold tracking-wider text-gray-500">
+                      STATUS
+                    </p>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {STATUS_OPTIONS.map((status) => {
+                        const isActive = project.status === status;
+
+                        return (
+                          <button
+                            key={status}
+                            type="button"
+                            onClick={() =>
+                              updateStatus(project.id, status)
+                            }
+                            disabled={!isReady}
+                            aria-pressed={isActive}
+                            className={`h-8 min-w-0 truncate rounded-lg px-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                              isActive
+                                ? 'bg-[#1E242B] text-white'
+                                : 'bg-[#F4F5F7] text-gray-600 hover:bg-gray-200/70 hover:text-gray-900'
+                            }`}
+                          >
+                            {status}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
       )}
     </div>
   );
