@@ -1,5 +1,7 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { ImapFlow } from 'npm:imapflow';
+import PostalMime from 'npm:postal-mime';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -13,13 +15,17 @@ const GOOGLE_REDIRECT_URI =
   'https://xnsuwqgfpzicjqxummnq.supabase.co/functions/v1/mail-oauth-callback';
 
 const GOOGLE_SCOPE =
-  'https://www.googleapis.com/auth/gmail.readonly';
+  'https://www.googleapis.com/auth/gmail.modify';
 
 const GOOGLE_API = 'https://gmail.googleapis.com/gmail/v1';
+
+const NAVER_IMAP_HOST = 'imap.naver.com';
+const NAVER_IMAP_PORT = 993;
 
 const ALLOWED_ORIGINS = [
   'https://suyeon02.github.io',
   'http://localhost:5173',
+  'http://localhost:5174',
 ];
 
 const corsHeaders = {
@@ -98,6 +104,119 @@ async function authenticateUser(request: Request) {
   }
 
   return data.user;
+}
+
+// --------------------------------------------------
+// 암호화 공통 함수
+// --------------------------------------------------
+
+function decodeBase64(value: string) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+
+  return bytes;
+}
+
+function encodeBase64(bytes: Uint8Array) {
+  let binary = '';
+
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+
+  return btoa(binary);
+}
+
+async function getEncryptionKey(usage: KeyUsage[]) {
+  if (!MAIL_ENCRYPTION_KEY) {
+    throw new Error('메일 암호화 키가 설정되지 않았습니다.');
+  }
+
+  const keyBytes = decodeBase64(MAIL_ENCRYPTION_KEY);
+
+  if (keyBytes.length !== 32) {
+    throw new Error('메일 암호화 키의 길이가 올바르지 않습니다.');
+  }
+
+  return crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'AES-GCM' },
+    false,
+    usage,
+  );
+}
+
+async function encryptCredentials(
+  credentials: Record<string, unknown>,
+) {
+  const key = await getEncryptionKey(['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+
+  const encrypted = await crypto.subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv,
+    },
+    key,
+    new TextEncoder().encode(JSON.stringify(credentials)),
+  );
+
+  return JSON.stringify({
+    version: 1,
+    algorithm: 'AES-256-GCM',
+    iv: encodeBase64(iv),
+    ciphertext: encodeBase64(new Uint8Array(encrypted)),
+  });
+}
+
+async function decryptCredentials(
+  encryptedCredentials: string,
+) {
+  let envelope: {
+    version: number;
+    algorithm: string;
+    iv: string;
+    ciphertext: string;
+  };
+
+  try {
+    envelope = JSON.parse(encryptedCredentials);
+  } catch {
+    throw new Error('저장된 메일 인증 정보를 읽을 수 없습니다.');
+  }
+
+  if (
+    envelope.version !== 1 ||
+    envelope.algorithm !== 'AES-256-GCM' ||
+    !envelope.iv ||
+    !envelope.ciphertext
+  ) {
+    throw new Error('메일 인증 정보 형식이 올바르지 않습니다.');
+  }
+
+  const key = await getEncryptionKey(['decrypt']);
+
+  try {
+    const decrypted = await crypto.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: decodeBase64(envelope.iv),
+      },
+      key,
+      decodeBase64(envelope.ciphertext),
+    );
+
+    return JSON.parse(
+      new TextDecoder().decode(decrypted),
+    ) as Record<string, unknown>;
+  } catch {
+    throw new Error('메일 인증 정보를 복호화하지 못했습니다.');
+  }
 }
 
 // --------------------------------------------------
@@ -201,80 +320,232 @@ async function disconnectMailAccount(
 }
 
 // --------------------------------------------------
-// 메일 계정 토큰 복호화 및 Google 인증
+// 네이버 IMAP 연결
 // --------------------------------------------------
 
-function decodeBase64(value: string) {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
+function createNaverImapClient(
+  email: string,
+  appPassword: string,
+) {
+  const client = new ImapFlow({
+    host: NAVER_IMAP_HOST,
+    port: NAVER_IMAP_PORT,
+    secure: true,
+    auth: {
+      user: email,
+      pass: appPassword,
+    },
+    logger: false,
+    connectionTimeout: 20000,
+    greetingTimeout: 20000,
+    socketTimeout: 30000,
+  });
 
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
+  // IMAP 연결 중 발생하는 비동기 오류를 처리
+  client.on('error', (error) => {
+    console.error('Naver IMAP client error:', {
+      name: error instanceof Error ? error.name : 'UnknownError',
+      message: error instanceof Error
+        ? error.message
+        : String(error),
+      code: (error as any)?.code ?? null,
+    });
+  });
 
-  return bytes;
+  return client;
 }
 
-async function decryptRefreshToken(encryptedCredentials: string) {
+// TLS 정상 종료 응답을 기다리지 않고 연결 종료
+async function closeImapClient(client: ImapFlow) {
+  try {
+    client.close();
+  } catch {
+    // 이미 종료된 연결
+  }
+}
+
+function logNaverImapError(
+  label: string,
+  error: unknown,
+) {
+  const imapError = error as any;
+
+  console.error(label, {
+    name: error instanceof Error ? error.name : 'UnknownError',
+    message: error instanceof Error
+      ? error.message
+      : String(error),
+    code: imapError?.code ?? null,
+    response: imapError?.response ?? null,
+  });
+}
+
+async function connectNaverAccount(
+  userId: string,
+  emailInput: string,
+  appPasswordInput: string,
+) {
+  const email = String(emailInput ?? '').trim();
+  const appPassword = String(appPasswordInput ?? '').trim();
+
+  if (
+    !email ||
+    email.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
+    throw new Error('네이버 이메일 주소를 확인해 주세요.');
+  }
+
+  if (
+    !appPassword ||
+    appPassword.length < 8 ||
+    appPassword.length > 200
+  ) {
+    throw new Error('네이버 앱 비밀번호를 확인해 주세요.');
+  }
+
   if (!MAIL_ENCRYPTION_KEY) {
     throw new Error('메일 암호화 키가 설정되지 않았습니다.');
   }
 
-  let envelope: {
-    version: number;
-    algorithm: string;
-    iv: string;
-    ciphertext: string;
-  };
+  const client = createNaverImapClient(email, appPassword);
 
   try {
-    envelope = JSON.parse(encryptedCredentials);
-  } catch {
-    throw new Error('저장된 메일 인증 정보를 읽을 수 없습니다.');
+    await client.connect();
+
+    const lock = await client.getMailboxLock(
+      'INBOX',
+      { readOnly: true },
+    );
+
+    lock.release();
+  } catch (error) {
+    logNaverImapError(
+      'Naver IMAP connection failed:',
+      error,
+    );
+
+    throw new Error(
+      '네이버 메일 연결에 실패했습니다. IMAP 사용 설정과 앱 비밀번호를 확인해 주세요.',
+    );
+  } finally {
+    await closeImapClient(client);
   }
+
+  const encryptedCredentials = await encryptCredentials({
+    email,
+    app_password: appPassword,
+  });
+
+  const supabase = createSupabaseClient();
+
+  const { error } = await supabase
+    .from('mail_accounts')
+    .upsert(
+      {
+        user_id: userId,
+        provider: 'naver',
+        email,
+        encrypted_credentials: encryptedCredentials,
+        token_expires_at: null,
+        scopes: ['imap:read'],
+        updated_at: new Date().toISOString(),
+      },
+      {
+        onConflict: 'user_id,provider',
+      },
+    );
+
+  if (error) {
+    console.error('Naver account save failed:', error.code);
+    throw new Error('네이버 계정 정보를 저장하지 못했습니다.');
+  }
+
+  return {
+    success: true,
+    provider: 'naver',
+    email,
+    message: '네이버 메일 계정이 연결되었습니다.',
+  };
+}
+
+async function getNaverCredentials(userId: string) {
+  if (!MAIL_ENCRYPTION_KEY) {
+    throw new Error('메일 암호화 키가 설정되지 않았습니다.');
+  }
+
+  const supabase = createSupabaseClient();
+
+  const { data: account, error } = await supabase
+    .from('mail_accounts')
+    .select('encrypted_credentials')
+    .eq('user_id', userId)
+    .eq('provider', 'naver')
+    .maybeSingle();
+
+  if (error) {
+    throw new Error('네이버 계정 정보를 확인하지 못했습니다.');
+  }
+
+  if (!account?.encrypted_credentials) {
+    throw new Error('먼저 네이버 메일 계정을 연결해 주세요.');
+  }
+
+  const credentials = await decryptCredentials(
+    account.encrypted_credentials,
+  );
 
   if (
-    envelope.version !== 1 ||
-    envelope.algorithm !== 'AES-256-GCM' ||
-    !envelope.iv ||
-    !envelope.ciphertext
+    typeof credentials.email !== 'string' ||
+    typeof credentials.app_password !== 'string'
   ) {
-    throw new Error('메일 인증 정보 형식이 올바르지 않습니다.');
+    throw new Error('저장된 네이버 인증 정보가 올바르지 않습니다.');
   }
 
-  const keyBytes = decodeBase64(MAIL_ENCRYPTION_KEY);
-
-  if (keyBytes.length !== 32) {
-    throw new Error('메일 암호화 키의 길이가 올바르지 않습니다.');
-  }
-
-  const key = await crypto.subtle.importKey(
-    'raw',
-    keyBytes,
-    { name: 'AES-GCM' },
-    false,
-    ['decrypt'],
-  );
-
-  const decrypted = await crypto.subtle.decrypt(
-    {
-      name: 'AES-GCM',
-      iv: decodeBase64(envelope.iv),
-    },
-    key,
-    decodeBase64(envelope.ciphertext),
-  );
-
-  const credentials = JSON.parse(
-    new TextDecoder().decode(decrypted),
-  );
-
-  if (!credentials.refresh_token) {
-    throw new Error('저장된 Google 인증 토큰이 없습니다.');
-  }
-
-  return credentials.refresh_token as string;
+  return {
+    email: credentials.email,
+    appPassword: credentials.app_password,
+  };
 }
+
+async function withNaverImap<T>(
+  userId: string,
+  callback: (client: ImapFlow) => Promise<T>,
+): Promise<T> {
+  const credentials = await getNaverCredentials(userId);
+
+  const client = createNaverImapClient(
+    credentials.email,
+    credentials.appPassword,
+  );
+
+  try {
+    await client.connect();
+    return await callback(client);
+  } catch (error) {
+    logNaverImapError(
+      'Naver IMAP request failed:',
+      error,
+    );
+
+    if (
+      error instanceof Error &&
+      error.message.includes('연결')
+    ) {
+      throw error;
+    }
+
+    throw new Error(
+      '네이버 메일을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
+    );
+  } finally {
+    await closeImapClient(client);
+  }
+}
+
+// --------------------------------------------------
+// Google 인증 및 토큰 갱신
+// --------------------------------------------------
 
 async function getGoogleAccessToken(userId: string) {
   if (
@@ -302,9 +573,15 @@ async function getGoogleAccessToken(userId: string) {
     throw new Error('먼저 Gmail 계정을 연결해 주세요.');
   }
 
-  const refreshToken = await decryptRefreshToken(
+  const credentials = await decryptCredentials(
     account.encrypted_credentials,
   );
+
+  const refreshToken = credentials.refresh_token;
+
+  if (typeof refreshToken !== 'string' || !refreshToken) {
+    throw new Error('저장된 Google 인증 토큰이 없습니다.');
+  }
 
   const response = await fetch(
     'https://oauth2.googleapis.com/token',
@@ -362,10 +639,13 @@ async function getGoogleAccessToken(userId: string) {
 async function gmailRequest(
   accessToken: string,
   endpoint: string,
+  options: RequestInit = {},
 ) {
   const response = await fetch(`${GOOGLE_API}${endpoint}`, {
+    ...options,
     headers: {
       Authorization: `Bearer ${accessToken}`,
+      ...options.headers,
     },
   });
 
@@ -390,14 +670,14 @@ async function gmailRequest(
       throw new Error('요청한 메일을 찾을 수 없습니다.');
     }
 
-    throw new Error('Gmail에서 메일 정보를 불러오지 못했습니다.');
+    throw new Error('Gmail 요청을 처리하지 못했습니다.');
   }
 
   return data;
 }
 
 // --------------------------------------------------
-// 받은 메일 목록 및 검색
+// Gmail 받은 메일 목록 및 검색
 // --------------------------------------------------
 
 function getHeader(
@@ -431,7 +711,6 @@ async function listGmailMessages(
 
   const query = options.query?.trim();
 
-  // 검색어가 없으면 받은편지함만 조회
   if (query) {
     params.set('q', query);
   } else {
@@ -487,7 +766,141 @@ async function listGmailMessages(
 }
 
 // --------------------------------------------------
-// 메일 본문 디코딩
+// 네이버 메일 목록 및 검색
+// --------------------------------------------------
+
+function formatImapAddressList(
+  addresses?: Array<{ name?: string; address?: string }>,
+) {
+  if (!addresses?.length) return '';
+
+  return addresses
+    .filter((item) => item.address || item.name)
+    .map((item) => {
+      if (item.name && item.address) {
+        return `${item.name} <${item.address}>`;
+      }
+
+      return item.address || item.name || '';
+    })
+    .join(', ');
+}
+
+async function listNaverMessages(
+  userId: string,
+  options: {
+    query?: string;
+    pageToken?: string;
+    maxResults?: number;
+  },
+) {
+  const maxResults = Math.min(
+    Math.max(Number(options.maxResults) || 20, 1),
+    50,
+  );
+
+  const query = String(options.query ?? '').trim();
+
+  if (query.length > 200) {
+    throw new Error('검색어는 200자 이하로 입력해 주세요.');
+  }
+
+  let offset = 0;
+
+  if (options.pageToken) {
+    if (!/^\d+$/.test(options.pageToken)) {
+      throw new Error('페이지 정보가 올바르지 않습니다.');
+    }
+
+    offset = Number(options.pageToken);
+
+    if (!Number.isSafeInteger(offset) || offset > 100000) {
+      throw new Error('페이지 정보가 올바르지 않습니다.');
+    }
+  }
+
+  return withNaverImap(userId, async (client) => {
+    const lock = await client.getMailboxLock(
+      'INBOX',
+      { readOnly: true },
+    );
+
+    try {
+      const criteria = query
+        ? { text: query }
+        : { all: true };
+
+      const allUids = await client.search(
+        criteria,
+        { uid: true },
+      );
+
+      if (!allUids || allUids.length === 0) {
+        return {
+          messages: [],
+          nextPageToken: null,
+          resultSizeEstimate: 0,
+        };
+      }
+
+      const sortedUids = [...allUids].sort((a, b) => b - a);
+
+      const pageUids = sortedUids.slice(
+        offset,
+        offset + maxResults,
+      );
+
+      const fetchedMessages = pageUids.length
+        ? await client.fetchAll(
+          pageUids,
+          {
+            envelope: true,
+            flags: true,
+            internalDate: true,
+            uid: true,
+          },
+          { uid: true },
+        )
+        : [];
+
+      const messages = fetchedMessages.map((message) => {
+        const envelope = message.envelope;
+
+        return {
+          id: String(message.uid),
+          threadId: null,
+          snippet: '',
+          from: formatImapAddressList(envelope?.from),
+          to: formatImapAddressList(envelope?.to),
+          subject: envelope?.subject || '(제목 없음)',
+          date: envelope?.date
+            ? new Date(envelope.date).toISOString()
+            : '',
+          internalDate: message.internalDate
+            ? new Date(message.internalDate).getTime()
+            : null,
+          labelIds: [],
+          isRead: message.flags?.has('\\Seen') ?? false,
+        };
+      });
+
+      const nextOffset = offset + maxResults;
+
+      return {
+        messages,
+        nextPageToken: nextOffset < sortedUids.length
+          ? String(nextOffset)
+          : null,
+        resultSizeEstimate: sortedUids.length,
+      };
+    } finally {
+      lock.release();
+    }
+  });
+}
+
+// --------------------------------------------------
+// Gmail 메일 본문 디코딩
 // --------------------------------------------------
 
 function decodeBase64Url(value: string) {
@@ -527,51 +940,53 @@ function htmlToText(html: string) {
     .replace(/&#(\d+);/g, (_, code) =>
       String.fromCodePoint(Number(code)),
     )
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) =>
+      String.fromCodePoint(parseInt(code, 16)),
+    )
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
-function extractMessageBody(payload: any): string {
-  if (!payload) {
-    return '';
-  }
+function extractMessageBody(payload: any): {
+  html: string;
+  text: string;
+} {
+  const htmlParts: string[] = [];
+  const textParts: string[] = [];
 
-  const mimeType = (payload.mimeType ?? '').toLowerCase();
+  function collectParts(part: any) {
+    if (!part) return;
 
-  if (payload.body?.data && mimeType === 'text/plain') {
-    return decodeBase64Url(payload.body.data);
-  }
+    const mimeType = (part.mimeType ?? '').toLowerCase();
+    const encodedData = part.body?.data;
 
-  if (Array.isArray(payload.parts)) {
-    const plainPart = payload.parts.find(
-      (part: any) =>
-        part.mimeType?.toLowerCase() === 'text/plain' &&
-        part.body?.data,
-    );
-
-    if (plainPart) {
-      return decodeBase64Url(plainPart.body.data);
-    }
-
-    for (const part of payload.parts) {
-      const result = extractMessageBody(part);
-
-      if (result) {
-        return result;
+    if (encodedData) {
+      if (mimeType === 'text/html') {
+        htmlParts.push(decodeBase64Url(encodedData));
+      } else if (mimeType === 'text/plain') {
+        textParts.push(decodeBase64Url(encodedData));
       }
     }
+
+    if (Array.isArray(part.parts)) {
+      part.parts.forEach(collectParts);
+    }
   }
 
-  if (payload.body?.data && mimeType === 'text/html') {
-    return htmlToText(decodeBase64Url(payload.body.data));
-  }
+  collectParts(payload);
 
-  return '';
+  const html = htmlParts.find((part) => part.trim()) ?? '';
+  const text = textParts.find((part) => part.trim()) ?? '';
+
+  return {
+    html,
+    text: text || (html ? htmlToText(html) : ''),
+  };
 }
 
 // --------------------------------------------------
-// 메일 상세 조회
+// Gmail 메일 상세 조회
 // --------------------------------------------------
 
 async function getGmailMessage(
@@ -594,6 +1009,7 @@ async function getGmailMessage(
   );
 
   const headers = detail.payload?.headers ?? [];
+  const body = extractMessageBody(detail.payload);
 
   return {
     id: detail.id,
@@ -607,7 +1023,129 @@ async function getGmailMessage(
     date: getHeader(headers, 'Date'),
     internalDate: detail.internalDate ?? null,
     labelIds: detail.labelIds ?? [],
-    body: extractMessageBody(detail.payload),
+    bodyHtml: body.html,
+    bodyText: body.text,
+    body: body.text,
+  };
+}
+
+// --------------------------------------------------
+// 네이버 메일 상세 조회
+// --------------------------------------------------
+
+async function getNaverMessage(
+  userId: string,
+  messageId: string,
+) {
+  if (
+    !messageId ||
+    messageId.length > 20 ||
+    !/^\d+$/.test(messageId)
+  ) {
+    throw new Error('네이버 메일 ID가 올바르지 않습니다.');
+  }
+
+  const uid = Number(messageId);
+
+  if (!Number.isSafeInteger(uid) || uid <= 0) {
+    throw new Error('네이버 메일 ID가 올바르지 않습니다.');
+  }
+
+  return withNaverImap(userId, async (client) => {
+    const lock = await client.getMailboxLock(
+      'INBOX',
+      { readOnly: true },
+    );
+
+    try {
+      const message = await client.fetchOne(
+        String(uid),
+        {
+          source: true,
+          envelope: true,
+          flags: true,
+          internalDate: true,
+          uid: true,
+        },
+        { uid: true },
+      );
+
+      if (!message || !message.source) {
+        throw new Error('요청한 메일을 찾을 수 없습니다.');
+      }
+
+      const parsed = await PostalMime.parse(message.source);
+
+      const from = parsed.from
+        ? formatImapAddressList([parsed.from])
+        : '';
+
+      const to = formatImapAddressList(parsed.to);
+      const cc = formatImapAddressList(parsed.cc);
+      const bcc = formatImapAddressList(parsed.bcc);
+
+      const bodyHtml = parsed.html ?? '';
+      const bodyText = parsed.text ||
+        (bodyHtml ? htmlToText(bodyHtml) : '');
+
+      return {
+        id: String(message.uid),
+        threadId: null,
+        snippet: bodyText.slice(0, 180),
+        from,
+        to,
+        cc,
+        bcc,
+        subject: parsed.subject || '(제목 없음)',
+        date: parsed.date
+          ? new Date(parsed.date).toISOString()
+          : '',
+        internalDate: message.internalDate
+          ? new Date(message.internalDate).getTime()
+          : null,
+        labelIds: [],
+        bodyHtml,
+        bodyText,
+        body: bodyText,
+        isRead: message.flags?.has('\\Seen') ?? false,
+      };
+    } finally {
+      lock.release();
+    }
+  });
+}
+
+// --------------------------------------------------
+// Gmail 메일 휴지통 이동
+// --------------------------------------------------
+
+async function trashGmailMessage(
+  userId: string,
+  messageId: string,
+) {
+  if (
+    !messageId ||
+    typeof messageId !== 'string' ||
+    messageId.length > 200 ||
+    !/^[a-zA-Z0-9_-]+$/.test(messageId)
+  ) {
+    throw new Error('메일 ID가 올바르지 않습니다.');
+  }
+
+  const accessToken = await getGoogleAccessToken(userId);
+
+  await gmailRequest(
+    accessToken,
+    `/users/me/messages/${encodeURIComponent(messageId)}/trash`,
+    {
+      method: 'POST',
+    },
+  );
+
+  return {
+    success: true,
+    messageId,
+    message: '메일을 휴지통으로 이동했습니다.',
   };
 }
 
@@ -655,6 +1193,7 @@ Deno.serve(async (request: Request) => {
 
     const body = await request.json();
     const action = body?.action;
+    const provider = body?.provider || 'gmail';
 
     let result: Record<string, unknown>;
 
@@ -667,6 +1206,14 @@ Deno.serve(async (request: Request) => {
         result = await getMailAccounts(user.id);
         break;
 
+      case 'connect_naver':
+        result = await connectNaverAccount(
+          user.id,
+          body.email,
+          body.appPassword,
+        );
+        break;
+
       case 'disconnect_account':
         result = await disconnectMailAccount(
           user.id,
@@ -675,15 +1222,51 @@ Deno.serve(async (request: Request) => {
         break;
 
       case 'list_messages':
-        result = await listGmailMessages(user.id, {
-          query: body.query,
-          pageToken: body.pageToken,
-          maxResults: body.maxResults,
-        });
+        if (provider === 'naver') {
+          result = await listNaverMessages(user.id, {
+            query: body.query,
+            pageToken: body.pageToken,
+            maxResults: body.maxResults,
+          });
+        } else if (provider === 'gmail') {
+          result = await listGmailMessages(user.id, {
+            query: body.query,
+            pageToken: body.pageToken,
+            maxResults: body.maxResults,
+          });
+        } else {
+          throw new Error('지원하지 않는 메일 서비스입니다.');
+        }
         break;
 
       case 'get_message':
-        result = await getGmailMessage(
+        if (provider === 'naver') {
+          result = await getNaverMessage(
+            user.id,
+            body.messageId,
+          );
+        } else if (provider === 'gmail') {
+          result = await getGmailMessage(
+            user.id,
+            body.messageId,
+          );
+        } else {
+          throw new Error('지원하지 않는 메일 서비스입니다.');
+        }
+        break;
+
+      case 'trash_message':
+        if (provider === 'naver') {
+          throw new Error(
+            '네이버 메일은 현재 읽기 전용으로 연결되어 있습니다.',
+          );
+        }
+
+        if (provider !== 'gmail') {
+          throw new Error('지원하지 않는 메일 서비스입니다.');
+        }
+
+        result = await trashGmailMessage(
           user.id,
           body.messageId,
         );
@@ -699,7 +1282,10 @@ Deno.serve(async (request: Request) => {
 
     return jsonResponse(result, 200, origin);
   } catch (error) {
-    console.error('Mail API error:', error);
+    console.error(
+      'Mail API error:',
+      error instanceof Error ? error.message : 'Unknown error',
+    );
 
     return jsonResponse(
       {
