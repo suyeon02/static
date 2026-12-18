@@ -19,6 +19,7 @@ import BackupPage from './components/pages/BackupPage';
 import TrashPage from './components/pages/TrashPage';
 import AiToolsPage from './components/pages/AiToolsPage';
 import MailPage from './components/pages/MailPage';
+import ServiceLimitsPage from './components/pages/ServiceLimitsPage';
 import ErrorAlert from './components/common/ErrorAlert';
 import AuthPage from './components/AuthPage';
 import { useAuth } from './contexts/AuthContext';
@@ -45,6 +46,7 @@ const PAGE_IDS = [
   'ai_tools',
   'trash',
   'backup',
+  'service_limits',
 ];
 
 export default function App() {
@@ -492,6 +494,9 @@ export default function App() {
                 }}
               />
             )}
+
+            {/* 서비스 사용량 */}
+            {activeMenu === 'service_limits' && <ServiceLimitsPage />}
 
             {/* AI 도구 */}
             {activeMenu === 'ai_tools' && <AiToolsPage />}

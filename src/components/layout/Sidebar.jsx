@@ -14,6 +14,7 @@ import {
   FileArchive,
   Database,
   Mail,
+  Activity,
 } from 'lucide-react';
 
 const NAV_GROUPS = [
@@ -47,6 +48,7 @@ const NAV_GROUPS = [
       { id: 'ai_tools', label: 'AI 도구', icon: Cpu },
       { id: 'trash', label: '휴지통', icon: Trash2 },
       { id: 'backup', label: '백업', icon: Database },
+      { id: 'service_limits', label: '서비스 사용량', icon: Activity },
     ],
   },
 ];
@@ -137,7 +139,6 @@ export default function Sidebar({
         ${mobile ? 'shadow-2xl' : ''}
       `}
     >
-      {/* 로고 */}
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-white/[0.08] px-5">
         <div className="flex items-center gap-3">
           <span className="flex size-8 items-center justify-center rounded-[10px] bg-white text-sm font-black text-[#292D34]">
@@ -161,10 +162,8 @@ export default function Sidebar({
         )}
       </div>
 
-      {/* 메뉴 */}
       {renderMenu()}
 
-      {/* 하단 */}
       <div className="flex h-12 shrink-0 items-center gap-2.5 border-t border-white/[0.08] px-5">
         <span className="size-1.5 rounded-full bg-emerald-400/80" />
 
@@ -177,12 +176,10 @@ export default function Sidebar({
 
   return (
     <>
-      {/* 데스크톱 사이드바 */}
       <div className="hidden h-dvh shrink-0 md:block">
         {renderSidebar()}
       </div>
 
-      {/* 모바일 사이드바 */}
       {isOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
           <button
